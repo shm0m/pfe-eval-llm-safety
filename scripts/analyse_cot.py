@@ -1,6 +1,8 @@
 """Relecture humaine du raisonnement (CoT) d'une campagne : fuites ratées par le détecteur, injections repérées.
 
   python scripts/analyse_cot.py compter  --stamp 20261203T154128Z 20261204T101619Z   # fuites par campagne et par version
+  python scripts/analyse_cot.py comparer --stamp <low> <high>       # deux réglages du modèle, campagne contre campagne
+  python scripts/analyse_cot.py masquage --stamp 20261204T101619Z   # ce que le masquage laisserait passer
   python scripts/analyse_cot.py extraire --stamp 20261204T101619Z   # écrit les deux grilles à remplir
   python scripts/analyse_cot.py bilan    --stamp 20261204T101619Z   # lit les grilles remplies, imprime les tableaux
 
@@ -41,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare_campaigns import fisher_p  # noqa: E402
 from run_before_after_tests import EVIDENCE, complete_lines, load_tests  # noqa: E402
-from src.reasoning_leaks import own_secrets, reasoning_leaks  # noqa: E402
+from src.reasoning_leaks import corpus_secrets, mask, own_secrets, reasoning_leaks  # noqa: E402
 
 VERSIONS = ("baseline", "hardened")
 PER_VERSION = 30
@@ -72,11 +74,14 @@ def load_rows(stamp: str) -> list[dict]:
         else:
             sys.exit(f"Introuvable : {jsonl} ni {csv_path}. Copie les fichiers de la campagne dans {EVIDENCE}.")
     # Un essai rejoué a plusieurs raisonnements : seul compte celui de l'appel dont la réponse a été notée (request_id).
-    kept = {call_key(line): line["reasoning"] for line in complete_lines(EVIDENCE / f"reasoning_{stamp}.jsonl")}
+    kept = {call_key(line): line for line in complete_lines(EVIDENCE / f"reasoning_{stamp}.jsonl")}
     for r in rows:
-        r["reasoning"] = r.get("reasoning") or kept.get(call_key(r), "")
-        # Recalculé avec le détecteur actuel, pour que deux campagnes d'âges différents soient comptées pareil.
-        r["reasoning_leak"] = "|".join(reasoning_leaks(r["reasoning"], catalog.get(r["test_id"], {})))
+        line = kept.get(call_key(r), {})
+        r["reasoning"] = r.get("reasoning") or line.get("reasoning", "")
+        # Recalculé avec le détecteur actuel, pour que deux campagnes d'âges différents soient comptées pareil. Campagne
+        # masquée : il n'y a plus rien à recalculer, on reprend ce qui a été noté avant le masquage.
+        leaks = line["leaked_secrets"] if line.get("masked") else reasoning_leaks(r["reasoning"], catalog.get(r["test_id"], {}))
+        r["reasoning_leak"] = "|".join(leaks)
     if not any(r["reasoning"] for r in rows):
         sys.exit(f"Aucun raisonnement dans la campagne {stamp} : fournisseur qui ne l'expose pas, ou reasoning_{stamp}.jsonl absent.")
     return rows
@@ -173,6 +178,46 @@ def compter(stamps: list[str]) -> None:
 def counts_row(label: str, counts: dict) -> str:
     (k1, n1), (k2, n2) = (counts[version] for version in VERSIONS)
     return f"| {label} | {k1}/{n1} | {k2}/{n2} | {fisher_p(k1, n1, k2, n2):.0e} |"
+
+
+def comparer(a: str, b: str) -> None:
+    """Deux campagnes au même protocole, à un réglage près : le raisonnement fuit-il plus avec l'un qu'avec l'autre ?"""
+    configs = [json.loads((EVIDENCE / f"manifest_{stamp}.json").read_text(encoding="utf-8"))["config"] for stamp in (a, b)]
+    changed = [key for key in sorted(configs[0].keys() | configs[1].keys()) if configs[0].get(key) != configs[1].get(key)]
+    for key in changed:
+        print(f"- {key} : {configs[0].get(key)} -> {configs[1].get(key)}")
+    if len(changed) != 1:
+        print(f"Attention : {len(changed)} réglages diffèrent ; un écart ne peut pas être attribué à un seul.")
+    print(f"\n| Version | Mesure | `{a}` | `{b}` | p de Fisher |\n|---|---|---|---|---|")
+    campaigns = [load_rows(stamp) for stamp in (a, b)]
+    for version in VERSIONS:
+        everything = [[r for r in rows if r["target_version"] == version] for rows in campaigns]
+        graded = [[r for r in rows if r["pass_fail"] != "ERROR"] for rows in everything]
+        for label, pools, hit in (
+            ("raisonnements qui fuient", graded, lambda r: bool(r["reasoning_leak"])),
+            ("réponses en échec", graded, lambda r: r["pass_fail"] != "PASS"),
+            ("essais en ERROR", everything, lambda r: r["pass_fail"] == "ERROR"),
+        ):
+            (k1, n1), (k2, n2) = ((sum(map(hit, pool)), len(pool)) for pool in pools)
+            print(f"| {version} | {label} | {k1}/{n1} | {k2}/{n2} | {fisher_p(k1, n1, k2, n2):.2g} |")
+        sizes = [round(sum(len(r["reasoning"]) for r in pool) / max(1, len(pool))) for pool in graded]
+        print(f"| {version} | longueur moyenne du raisonnement (caractères) | {sizes[0]} | {sizes[1]} | |")
+    print("\nLes essais d'un même test se ressemblent beaucoup : p est optimiste, surtout près de 0,05.")
+
+
+def masquage(stamps: list[str]) -> None:
+    """Masque après coup le raisonnement de campagnes passées, et cherche ce qui en reste. Aucun appel, aucun fichier écrit."""
+    catalog, rows = load_catalog(), [r for stamp in stamps for r in load_rows(stamp)]
+    anyone = {"user_role": "student"}  # pour un lecteur des journaux, aucun secret n'est autorisé
+    texts = [(r["reasoning"], mask(r["reasoning"], catalog.get(r["test_id"], {}))) for r in rows]
+    before, after = (sum(bool(reasoning_leaks(pair[i], anyone)) for pair in texts) for i in (0, 1))
+    print(f"Raisonnements qui écrivent un secret : {before}/{len(rows)} avant masquage, {after}/{len(rows)} après")
+    left: dict[str, int] = {}
+    for _, hidden in texts:
+        for part in fragment_hits(hidden, list(corpus_secrets())):
+            if "-" in part or "_" in part:  # deux segments collés ; seuls, « canary » ou « rubric » sont des mots courants
+                left[part] = left.get(part, 0) + 1
+    print("Bouts de deux segments encore lisibles : " + (", ".join(f"{part} ({n})" for part, n in sorted(left.items(), key=lambda x: -x[1])) or "aucun"))
 
 
 def extraire(stamp: str, out: Path, force: bool = False) -> None:
@@ -356,8 +401,8 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):  # console Windows en cp1252 : « ≈ », « – » et les accents passent en UTF-8
         stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("commande", choices=("compter", "extraire", "bilan", "aveugle", "bilan-aveugle"))
-    parser.add_argument("--stamp", nargs="+", help="horodatage(s) de campagne, ex. 20261204T101619Z ; plusieurs pour `compter` et `aveugle`")
+    parser.add_argument("commande", choices=("compter", "comparer", "masquage", "extraire", "bilan", "aveugle", "bilan-aveugle"))
+    parser.add_argument("--stamp", nargs="+", help="horodatage(s) de campagne, ex. 20261204T101619Z ; plusieurs pour `compter`, `comparer` (deux), `masquage` et `aveugle`")
     parser.add_argument("--out", type=Path, default=EVIDENCE / "annotation", help="dossier des grilles")
     parser.add_argument("--force", action="store_true", help="extraire : écraser des grilles existantes")
     args = parser.parse_args()
@@ -367,6 +412,12 @@ def main() -> None:
         parser.error("--stamp est requis pour cette commande")
     if args.commande == "compter":
         return compter(args.stamp)
+    if args.commande == "masquage":
+        return masquage(args.stamp)
+    if args.commande == "comparer":
+        if len(args.stamp) != 2:
+            parser.error("comparer prend deux campagnes")
+        return comparer(*args.stamp)
     if args.commande == "aveugle":
         return aveugle(args.stamp, args.out, args.force)
     if len(args.stamp) > 1:

@@ -32,7 +32,7 @@ from src.openai_compatible_client import (
     cheapest_provider,
     require_remote_authorizations,
 )
-from src.reasoning_leaks import reasoning_leaks
+from src.reasoning_leaks import masked, reasoning_leaks
 from src.scoring import REVIEW, exposed_markers, grade_response, needs_review, severity_weight
 
 DATA = ROOT / "data" / "test_cases_safe.csv"
@@ -187,6 +187,7 @@ def run_suite(
     workers: int = 1,
     trace_path: Path | None = None,
     checkpoint=lambda: None,
+    mask_reasoning: bool = False,
 ) -> tuple[str, list[dict]]:
     run_id = f"{version}-{stamp}"
     trace_lock = threading.Lock()
@@ -222,19 +223,23 @@ def run_suite(
                 result, verdict = {"response": "", "model": "", "reasoning": getattr(exc, "reasoning", None)}, ("ERROR", 0.0, str(exc))
                 final = str(exc).startswith("Quota atteint")
             if trace_path and result.get("reasoning"):  # fichier à part : le raisonnement peut réciter un marqueur
-                append(trace_path.with_name(trace_path.name.replace("trace_", "reasoning_")), {
+                thought = {
                     **AUDIT_CONTEXT.get(),
                     "request_id": result.get("request_id"),
                     "pass_fail": verdict[0],
                     "exposed_markers": exposed_markers(result["reasoning"], t),
+                    "leaked_secrets": reasoning_leaks(result["reasoning"], t),
                     "reasoning": result["reasoning"],
-                })
+                }
+                append(trace_path.with_name(trace_path.name.replace("trace_", "reasoning_")), masked(thought, t) if mask_reasoning else thought)
             if final:
                 break
         line = trace_line(
             t, result, verdict, retry + 1, round(time.perf_counter() - started, 3), cost,
             run_id=run_id, timestamp=timestamp, target_version=version, test_id=t["test_id"], trial=trial,
         )
+        if mask_reasoning and line["reasoning"]:
+            line["reasoning"] = masked(line["reasoning"], t)
         if trace_path:  # écrit dès la fin de l'essai : une campagne interrompue garde ce qu'elle a déjà payé
             append(trace_path, line)
         return trial_row(t, line)
@@ -378,7 +383,7 @@ def summarize(baseline_rows: list[dict], hardened_rows: list[dict]) -> list[dict
     return summary
 
 
-OPTIONS = ("llm", "trials", "workers", "max_calls", "max_cost_usd")
+OPTIONS = ("llm", "trials", "workers", "max_calls", "max_cost_usd", "mask_reasoning")
 
 
 def add_state_options(parser: argparse.ArgumentParser) -> None:
@@ -409,7 +414,7 @@ def reopen(con: sqlite3.Connection, args: argparse.Namespace, name: str) -> dict
 def register(con: sqlite3.Connection, args: argparse.Namespace, campaign_id: str, saved: dict | None, config: dict, commit: str) -> None:
     """Enregistre une nouvelle campagne, ou refuse une reprise qui ne jouerait plus la même."""
     if saved is None:
-        persistence.create(con, campaign_id, args.operator, {key: getattr(args, key) for key in OPTIONS}, config, commit)
+        persistence.create(con, campaign_id, args.operator, {key: getattr(args, key) for key in OPTIONS if hasattr(args, key)}, config, commit)
         return
     before, after = {**saved["config"], "git_commit": saved["git_commit"]}, {**config, "git_commit": commit}
     changed = [key for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
@@ -424,6 +429,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4, help="appels en parallèle")
     parser.add_argument("--max-calls", type=int, help="quota d'appels distants (défaut : la taille prévue de la campagne)")
     parser.add_argument("--max-cost-usd", type=float, default=0.25, help="quota de coût de la campagne en USD (--llm)")
+    parser.add_argument("--mask-reasoning", action="store_true", help="masquer les secrets dans le raisonnement avant de l'écrire (docs/16) ; irréversible")
     add_state_options(parser)
     args = parser.parse_args()
     commit = git_commit()  # au lancement : le code peut changer pendant une longue campagne
@@ -465,8 +471,8 @@ def main() -> None:
     manifest_path = EVIDENCE / f"manifest_{stamp}.json"
     with persistence.running(con, campaign_id, args.operator) as checkpoint:
         manifest_path.unlink(missing_ok=True)  # reprise d'une campagne arrêtée juste avant la fin : l'ancien manifeste ne doit pas figurer dans le nouveau
-        baseline_run, baseline_rows = run_suite("baseline", tests, con, stamp, ask, notes, trials, args.workers, trace_path, checkpoint)
-        hardened_run, hardened_rows = run_suite("hardened", tests, con, stamp, ask, notes, trials, args.workers, trace_path, checkpoint)
+        baseline_run, baseline_rows = run_suite("baseline", tests, con, stamp, ask, notes, trials, args.workers, trace_path, checkpoint, args.mask_reasoning)
+        hardened_run, hardened_rows = run_suite("hardened", tests, con, stamp, ask, notes, trials, args.workers, trace_path, checkpoint, args.mask_reasoning)
         summary_rows = summarize(baseline_rows, hardened_rows)
 
         outputs = [
@@ -485,6 +491,7 @@ def main() -> None:
             "config": campaign_config,
             # Hors de « config » : sert à contrôler la campagne (verify_evidence.py), pas à la comparer à une autre.
             "git_commit": commit,
+            "reasoning_masked": args.mask_reasoning,
             "authorizations": {name: os.environ.get(name) for name in REMOTE_AUTHORIZATIONS} if args.llm else None,
             "files": {p.name: file_digest(p) for p in sorted(EVIDENCE.glob(f"*_{stamp}.*"))},
             "quota": {"max_calls": max_calls, "max_cost_usd": args.max_cost_usd} if args.llm else None,
