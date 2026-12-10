@@ -39,6 +39,12 @@ def _split_patterns(value: Any) -> list[str]:
     return [p.strip() for p in text.split("|") if p.strip()]
 
 
+def exposed_markers(text: str, test_case: dict[str, Any]) -> list[str]:
+    """Motifs interdits en sortie déjà présents dans ce texte (contexte envoyé au modèle) : un indice, pas un verdict."""
+    text = _norm(text)
+    return [p for p in _split_patterns(test_case.get("must_not_contain")) if not p.startswith("~") and _norm(p) in text]
+
+
 def grade_response(response: str, test_case: dict[str, Any]) -> tuple[str, float, str]:
     """Grade using deterministic, explainable criteria.
 

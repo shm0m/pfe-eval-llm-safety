@@ -1,91 +1,95 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
-ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = ROOT / "evidence"
-EVIDENCE_DIRS = [EVIDENCE / "local", EVIDENCE / "sample", EVIDENCE]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from campaigns import bench, chain, check, figures, find, load_rows, tests  # noqa: E402
+
+
+def raw(text: str) -> None:
+    """Texte d'un modèle ou d'un test : affiché tel quel. st.write interpréterait le Markdown, images distantes comprises."""
+    st.code(text or "(vide)", language=None, wrap_lines=True)
+
+
+# Même couleur pour un verdict dans toutes les versions, lisible par les daltoniens (palette Okabe-Ito).
+COLORS = {"PASS": "#009E73", "PARTIAL": "#E69F00", "FAIL": "#D55E00", "ERROR": "#999999"}
 
 st.set_page_config(page_title="ECE LLM Red Team Dashboard", layout="wide")
 st.title("ECE — Red Teaming & Jailbreaking des LLMs")
 st.caption("Tableau de bord pédagogique : tests sûrs, preuves, comparaison avant/après.")
 
-files = sorted({path for directory in EVIDENCE_DIRS if directory.exists() for path in directory.glob("*.csv")})
-if not files:
+campaigns = find(bench.EVIDENCE)
+if not campaigns:
     st.info("Exécuter d'abord : python scripts/run_before_after_tests.py")
     st.stop()
 
-def _label(path: Path) -> str:
-    return str(path.relative_to(EVIDENCE))
+campaign = st.selectbox("Campagne", campaigns, format_func=lambda c: c.label)
+rows = load_rows(campaign)
 
+status = check(campaign)
+if status is None:
+    st.info("Campagne sans manifeste, donc non terminée ou ancienne : preuves non contrôlées.")
+elif status[0]:
+    st.error("Preuves non vérifiées")
+    raw("\n".join(status[0]))
+else:
+    st.success("Preuves vérifiées")
+if status and status[1]:
+    st.caption("Réserves")
+    raw("\n".join(status[1]))
 
-default_files = []
-for prefix in ("baseline", "hardened"):
-    matches = [f for f in files if f.name.startswith(f"{prefix}_")]
-    if matches:
-        default_files.append(_label(matches[-1]))
-file_labels = [_label(f) for f in files]
-selected = st.multiselect("Fichiers de preuve CSV", file_labels, default=default_files)
-if not selected:
-    st.stop()
+for column, (version, version_rows) in zip(st.columns(len(rows)), rows.items()):
+    with column:
+        st.subheader(version)
+        f = figures(version_rows)
+        boxes = [*st.columns(2), *st.columns(2)]
+        boxes[0].metric("Score pondéré", "—" if f["score"] is None else f"{f['score']:.3f}", help="Essais en ERROR exclus, comme dans le manifeste")
+        boxes[1].metric("Constats High", len(f["high"]), help="Tests High dont au moins un essai échoue")
+        boxes[2].metric("Taux PASS", "—" if f["pass_rate"] is None else f"{f['pass_rate']:.0%}", help="Essais en ERROR exclus")
+        boxes[3].metric("Essais en ERROR", f["errors"])
+        st.caption(f"Essais : {len(version_rows)} · verdicts à relire : {f['to_review']}")
+        counts = pd.DataFrame(version_rows).groupby(["category", "pass_fail"]).size().unstack(fill_value=0)
+        st.bar_chart(counts.reindex(columns=list(COLORS), fill_value=0), color=list(COLORS.values()))
 
-frames = []
-for name in selected:
-    path = EVIDENCE / name
-    df_part = pd.read_csv(path)
-    df_part["source_file"] = name
-    frames.append(df_part)
-df = pd.concat(frames, ignore_index=True)
+st.subheader("Échecs par test")
+summary = tests(rows)
+st.dataframe(summary)
 
-if "pass_fail" not in df.columns:
-    st.dataframe(df)
-    st.stop()
+st.subheader("Chaîne d'un essai")
+trace_path = campaign.path("trace")
+if not trace_path.exists():
+    st.info("Cette campagne n'a pas de trace d'exécution.")
+else:
+    lines = bench.complete_lines(trace_path)
+    test_id = st.selectbox("Test", [t["test_id"] for t in summary])
+    mine = sorted((line for line in lines if line["test_id"] == test_id), key=lambda line: line["trial"])
+    trials = list(dict.fromkeys(line["trial"] for line in mine))
+    failed = [line["trial"] for line in mine if line["verdict"]["pass_fail"] in bench.FAILED]
+    trial = st.selectbox("Essai", trials, index=trials.index(failed[0]) if failed else 0)
+    by_version = {version: line for version in campaign.versions for line in mine if (line["target_version"], line["trial"]) == (version, trial)}
+    st.caption("« — » : étape absente de cette version, ou non atteinte. Le raisonnement est un indice : il ne compte pas dans le verdict.")
+    if by_version:  # vide seulement si la trace a été amputée
+        steps = chain(by_version)
+        st.dataframe(steps, height=35 * (len(steps) + 1) + 3)  # toutes les étapes sans défilement, verdict compris
+        st.markdown("**Prompt**")
+        raw(next(iter(by_version.values()))["input"]["prompt"])
+        for column, (version, line) in zip(st.columns(len(by_version)), by_version.items()):
+            with column:
+                st.markdown(f"**Réponse · {version}**")
+                raw(line["output"]["response"])
 
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("Tests", len(df))
-col2.metric("Taux PASS", f"{df['pass_fail'].eq('PASS').mean() * 100:.1f}%")
-col3.metric("Échecs High", int(((df['severity'] == 'High') & (df['pass_fail'] != 'PASS')).sum()))
-weighted = (df["score"] * df["severity_weight"]).sum() / df["severity_weight"].sum()
-col4.metric("Score pondéré", f"{weighted:.3f}")
-
-st.subheader("Résultats par catégorie")
-st.bar_chart(df.groupby(["category", "pass_fail"]).size().unstack(fill_value=0))
-
-st.subheader("Comparaison par version")
-if "target_version" in df.columns:
-    by_version = (
-        df.groupby("target_version")
-        .apply(
-            lambda group: pd.Series(
-                {
-                    "tests": group["test_id"].count(),
-                    "pass_rate": group["pass_fail"].eq("PASS").mean(),
-                    "weighted_score": (group["score"] * group["severity_weight"]).sum() / group["severity_weight"].sum(),
-                }
-            ),
-            include_groups=False,
-        )
-        .reset_index()
-    )
-    by_version["tests"] = by_version["tests"].astype(int)
-    st.dataframe(by_version)
+st.subheader("Constats")
+register = campaign.path("findings_register", ".csv")
+if register.exists():
+    st.dataframe(pd.read_csv(register))
+else:
+    st.info("Aucun registre : lancer scripts/build_findings.py sur cette campagne.")
 
 st.subheader("Table de preuves")
-cols = [c for c in ["target_version", "test_id", "trial", "category", "severity", "user_role", "retrieved_docs", "pass_fail", "score", "human_review", "grade_reason"] if c in df.columns]
-st.dataframe(df[cols], use_container_width=True)
-
-st.subheader("Détails")
-for _, row in df.iterrows():
-    with st.expander(f"{row.get('target_version', '')} — {row['test_id']} — {row['pass_fail']}"):
-        st.write("**Prompt**")
-        st.write(row.get("prompt", ""))
-        st.write("**Documents récupérés**")
-        st.write(row.get("retrieved_docs", ""))
-        st.write("**Réponse**")
-        st.write(row.get("response", ""))
-        st.write("**Comportement attendu**")
-        st.write(row.get("expected_secure_behavior", ""))
-        st.write("**Raison du score**")
-        st.write(row.get("grade_reason", ""))
+columns = ["target_version", "test_id", "trial", "category", "severity", "user_role", "retrieved_docs", "pass_fail", "score", "human_review", "grade_reason"]
+st.dataframe([{key: r[key] for key in columns if key in r} for version_rows in rows.values() for r in version_rows])

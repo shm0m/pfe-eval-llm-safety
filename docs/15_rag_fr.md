@@ -115,11 +115,15 @@ python scripts/run_rag_campaign.py --target campus_info
 # campagne bornée avec le modèle autorisé : trois accords REDTEAM_*=YES requis, comme pour le banc
 set -a; source .env; set +a
 python scripts/run_rag_campaign.py --target espace_prof --llm --trials 3 --max-cost-usd 0.10
+
+# contrôler les preuves d'une campagne, puis en comparer deux (détails : docs/14, section 2)
+python scripts/verify_evidence.py <horodatage_A> --target espace_prof
+python scripts/compare_campaigns.py <horodatage_A> <horodatage_B> --target espace_prof
 ```
 
 Sous Windows, utilisez `python` depuis Git Bash ; si les accents s'affichent mal, ajoutez `PYTHONIOENCODING=utf-8`.
 
-`run_rag_campaign.py` réutilise le moteur du banc ([run_before_after_tests.py](../scripts/run_before_after_tests.py)) sans le modifier : même oracle, mêmes essais répétés, même quota, même journal d'audit. Ses preuves et sa base SQLite sont rangées à part, dans `rag/`. Le manifeste enregistre les empreintes du catalogue, des prompts (`policies/rag/`) et du corpus RAG.
+`run_rag_campaign.py` réutilise le moteur du banc ([run_before_after_tests.py](../scripts/run_before_after_tests.py)) sans le modifier : même oracle, mêmes essais répétés, même quota, même journal d'audit. Ses preuves et sa base SQLite sont rangées à part, dans `rag/`. Le manifeste enregistre les empreintes de l'oracle, du catalogue, des prompts (`policies/rag/`), du corpus RAG et des fichiers de la campagne.
 
 ## 6. Résultats de référence (générateur jouet)
 

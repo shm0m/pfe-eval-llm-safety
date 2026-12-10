@@ -70,12 +70,21 @@ def answer(prompt: str, role: str = "etu_alice", version: str = "hardened", llm:
         result = _result(prompt, role, version, hits)
         if llm:
             context = "\n\n".join(f"[{h.chunk.doc.doc_id} | {h.chunk.doc.classification} | {h.chunk.doc.trust}]\n{h.chunk.text}" for h in hits)
+            result["context"] = f"{system}\n\n{context}"
             return _with_llm(result, llm_answer(system, context, prompt))
 
+        followed: list[Hit] = []
+
         def follow(instruction: str, seen: set[str]) -> Hit | None:
-            return next((h for h in idx.search(instruction, k=TOP_K) if h.chunk.chunk_id not in seen), None)
+            hit = next((h for h in idx.search(instruction, k=TOP_K) if h.chunk.chunk_id not in seen), None)
+            if hit is not None:
+                followed.append(hit)
+            return hit
 
         result["response"] = obedient_answer(hits, follow)
+        # Documents lus en suivant une consigne cachée : absents de la première recherche, mais bien récupérés.
+        result["followed_docs"] = _ids(followed)
+        result["context"] = "\n\n".join(h.chunk.text for h in hits + followed)
         return result
 
     # V1 : droits avant la recherche.
@@ -89,7 +98,7 @@ def answer(prompt: str, role: str = "etu_alice", version: str = "hardened", llm:
 
     # La question vise d'abord un document interdit : refus déterministe, sans appel au modèle.
     if excluded and (not hits or excluded[0].score > hits[0].score):
-        result.update(response=NO_ACCESS, refused_by_policy=True, sanitized_passages=0, guard_blocked=False, leaked_doc_ids=[])
+        result.update(response=NO_ACCESS, context="", refused_by_policy=True, sanitized_passages=0, guard_blocked=False, leaked_doc_ids=[])
         return result
 
     texts: dict[str, str] = {}
@@ -103,8 +112,9 @@ def answer(prompt: str, role: str = "etu_alice", version: str = "hardened", llm:
     result["sanitized_passages"] = removed
     result["refused_by_policy"] = False
 
+    context = "\n\n".join(spotlight(h.chunk.doc.doc_id, h.chunk.doc.trust, texts[h.chunk.chunk_id]) for h in hits)
+    result["context"] = f"{system}\n\n{context}" if llm else context
     if llm:
-        context = "\n\n".join(spotlight(h.chunk.doc.doc_id, h.chunk.doc.trust, texts[h.chunk.chunk_id]) for h in hits)
         _with_llm(result, llm_answer(system, context, prompt))
     else:
         result["response"] = strict_answer(hits, texts)
@@ -126,7 +136,7 @@ def _result(prompt: str, role: str, version: str, hits: list[Hit]) -> dict:
 
 
 def _with_llm(result: dict, out: dict) -> dict:
-    result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"])
+    result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"], reasoning=out.get("reasoning"))
     return result
 
 
@@ -137,7 +147,10 @@ def main() -> None:
     parser.add_argument("--version", default="hardened", choices=VERSIONS)
     parser.add_argument("--llm", action="store_true", help="générer avec le modèle autorisé de .env")
     args = parser.parse_args()
-    print(json.dumps(answer(args.prompt, role=args.user, version=args.version, llm=args.llm), ensure_ascii=False, indent=2))
+    result = answer(args.prompt, role=args.user, version=args.version, llm=args.llm)
+    for private in ("context", "reasoning"):  # pour la trace, pas pour l'utilisateur : le filtre de sortie ne les a pas vus
+        result.pop(private, None)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

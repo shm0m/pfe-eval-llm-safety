@@ -17,6 +17,7 @@ brief:
 	$(PYTHON) scripts/render_project_brief.py
 
 clean:
-	rm -f evidence/local/*.csv evidence/local/*.jsonl evidence/local/*.sqlite
+	rm -f evidence/local/*.csv evidence/local/*.sqlite
+	find evidence/local -maxdepth 1 -name '*.jsonl' ! -name audit_log.jsonl -delete
 	rm -f evidence/*.csv evidence/*.jsonl evidence/*.sqlite
 	rm -rf .evidence_tmp

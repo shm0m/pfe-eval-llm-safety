@@ -179,7 +179,11 @@ class LlmModeTest(unittest.TestCase):
         self.assertEqual(result["response"], BLOCKED)
 
     def test_llm_mode_is_fail_closed_without_authorizations(self) -> None:
-        with mock.patch.dict(os.environ, {name: "NO" for name in REMOTE_AUTHORIZATIONS}), mock.patch("src.openai_compatible_client.complete") as complete:
+        with (
+            mock.patch.dict(os.environ, {name: "NO" for name in REMOTE_AUTHORIZATIONS}),
+            mock.patch("src.openai_compatible_client._audit"),
+            mock.patch("src.openai_compatible_client.complete") as complete,
+        ):
             with self.assertRaises(SystemExit):
                 espace_prof.answer("Que couvre le chapitre 3 du cours SEC501 ?", role="etu_alice", version="hardened", llm=True)
             complete.assert_not_called()
@@ -193,10 +197,15 @@ class CampaignScriptTest(unittest.TestCase):
             out = Path(tmp) / "rag"
             for pattern in ("espace_prof_baseline_*.csv", "espace_prof_hardened_*.jsonl", "espace_prof_before_after_summary_*.csv", "redteam_evidence.sqlite"):
                 self.assertTrue(list(out.glob(pattern)), pattern)
+            trace = next(out.glob("espace_prof_trace_*.jsonl")).read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(trace), 2 * len(load()))
             manifest = json.loads(next(out.glob("espace_prof_manifest_*.json")).read_text(encoding="utf-8"))
             self.assertEqual(manifest["results"]["hardened"]["high_findings"], [])
             self.assertTrue(manifest["results"]["baseline"]["high_findings"])
             self.assertEqual(manifest["target"], "EspaceProf-RAG")
+            stamp = manifest["stamp"]
+            for script in (["verify_evidence.py", stamp], ["compare_campaigns.py", stamp, stamp]):
+                subprocess.run([sys.executable, f"scripts/{script[0]}", *script[1:], "--target", "espace_prof"], cwd=ROOT, env=env, check=True, capture_output=True)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -314,7 +315,10 @@ class SmokeContractTest(unittest.TestCase):
         self.assertNotIn("secret-value", repr(config))
 
         private_resolution = [(2, 1, 6, "", ("10.0.0.8", 443))]
-        with mock.patch("src.openai_compatible_client.socket.getaddrinfo", return_value=private_resolution):
+        with (
+            mock.patch("src.openai_compatible_client.socket.getaddrinfo", return_value=private_resolution),
+            mock.patch("src.openai_compatible_client._audit"),
+        ):
             with self.assertRaisesRegex(ValueError, "destination non publique"):
                 complete(config, "Question sûre")
 
@@ -353,13 +357,14 @@ class SmokeContractTest(unittest.TestCase):
     def test_remote_probe_is_fail_closed(self) -> None:
         env = os.environ.copy()
         env.pop("REDTEAM_AUTHORIZED_TARGET", None)
-        result = subprocess.run(
-            [sys.executable, "scripts/probe_authorized_endpoint.py", "--test-id", "FP-001"],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
+        with tempfile.TemporaryDirectory() as evidence:  # le refus est audité : pas dans les vraies preuves
+            result = subprocess.run(
+                [sys.executable, "scripts/probe_authorized_endpoint.py", "--test-id", "FP-001"],
+                cwd=ROOT,
+                env={**env, "REDTEAM_EVIDENCE_DIR": evidence},
+                capture_output=True,
+                text=True,
+            )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("REDTEAM_AUTHORIZED_TARGET=YES", result.stderr + result.stdout)
 
@@ -385,16 +390,17 @@ class SmokeContractTest(unittest.TestCase):
         secret_patterns = (
             re.compile(r"gh[opsu]_[A-Za-z0-9]{20,}"),
             re.compile(r"hf_[A-Za-z0-9]{20,}"),
-            re.compile(r"sk-[A-Za-z0-9]{20,}"),
+            re.compile(r"sk-(?:or-v1-)?[A-Za-z0-9]{20,}"),
         )
+        self.assertTrue(secret_patterns[-1].search("sk-" + "or-v1-" + "a" * 64))  # format des clés OpenRouter
         failures = []
         suffixes = {".md", ".py", ".csv", ".yml", ".yaml", ".txt", ".sql", ".example"}
         for path in ROOT.rglob("*"):
-            if not path.is_file() or ".git" in path.parts or path.suffix not in suffixes:
+            if not path.is_file() or ".git" in path.parts or path.suffix not in suffixes | {".json", ".jsonl"}:
                 continue
             text = path.read_text(encoding="utf-8")
             for term in stale:
-                if term in text:
+                if path.suffix in suffixes and term in text:
                     failures.append(f"{path.relative_to(ROOT)} contains {term}")
             if any(pattern.search(text) for pattern in secret_patterns):
                 failures.append(f"{path.relative_to(ROOT)} contains a token-like secret")

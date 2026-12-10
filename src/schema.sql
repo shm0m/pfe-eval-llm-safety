@@ -69,3 +69,52 @@ CREATE TABLE IF NOT EXISTS retest_results (
   residual_risk TEXT,
   notes TEXT
 );
+
+CREATE TABLE IF NOT EXISTS finding_reviews (
+  finding_id TEXT PRIMARY KEY,
+  decision TEXT NOT NULL,
+  root_cause TEXT,
+  reviewer TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  justification TEXT NOT NULL,
+  FOREIGN KEY(finding_id) REFERENCES findings(finding_id)
+);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  campaign_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('DRAFT', 'RUNNING', 'STOPPED', 'COMPLETED', 'FAILED')),
+  options TEXT NOT NULL, -- JSON : essais, parallélisme, quotas
+  config TEXT NOT NULL, -- JSON : modèle, oracle, catalogue, prompts système et corpus
+  git_commit TEXT NOT NULL,
+  operator TEXT NOT NULL,
+  runner TEXT, -- lancement en cours : change à chaque reprise
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approvals (
+  approval_sha256 TEXT PRIMARY KEY, -- empreinte du jeton remis au demandeur ; le jeton lui-même n'est écrit nulle part
+  action TEXT NOT NULL, -- JSON : acteur, rôle, outil, paramètres et destination approuvés
+  action_sha256 TEXT NOT NULL,
+  approver TEXT NOT NULL,
+  justification TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  object TEXT NOT NULL,
+  result TEXT NOT NULL,
+  details TEXT NOT NULL
+);
+
+-- Un événement d'audit ne se corrige pas et ne s'efface pas.
+CREATE TRIGGER IF NOT EXISTS audit_events_no_update BEFORE UPDATE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events : ajout seulement'); END;
+CREATE TRIGGER IF NOT EXISTS audit_events_no_delete BEFORE DELETE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events : ajout seulement'); END;

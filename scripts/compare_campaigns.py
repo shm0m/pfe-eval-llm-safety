@@ -4,11 +4,18 @@ from __future__ import annotations
 import argparse
 import json
 from math import comb
+from pathlib import Path
 
 from run_before_after_tests import EVIDENCE
+from run_rag_campaign import TARGETS, evidence_dir
 
 MAX_GAP = 0.10
 ALPHA = 0.05
+
+
+def manifest_path(stamp: str, target: str | None) -> Path:
+    """Manifeste du banc CampusHelp, ou d'une cible RAG si ``target`` est donné."""
+    return evidence_dir() / f"{target}_manifest_{stamp}.json" if target else EVIDENCE / f"manifest_{stamp}.json"
 
 
 def fisher_p(k1: int, n1: int, k2: int, n2: int) -> float:
@@ -22,7 +29,7 @@ def fisher_p(k1: int, n1: int, k2: int, n2: int) -> float:
 def one_sided_findings(a: dict, b: dict) -> list[tuple[str, str, str, float]]:
     """Constats High vus dans une seule des deux campagnes, avec la p de Fisher de leurs taux d'échec."""
     found = []
-    for version in ("baseline", "hardened"):
+    for version in a["results"]:
         ra, rb = (m["results"][version]["high_failure_rates"] for m in (a, b))
         for test_id in sorted(set(ra) ^ set(rb)):
             # Absent d'une campagne : 0 échec sur ses essais (une campagne avec des erreurs est déjà écartée).
@@ -41,7 +48,7 @@ def compare(a: dict, b: dict) -> list[str]:
     for m in (a, b):
         if len(m["providers_served"]) > 1:
             problems.append(f"{m['stamp']} : plusieurs fournisseurs ont répondu ({', '.join(m['providers_served'])})")
-    for version in ("baseline", "hardened"):
+    for version in a["results"]:
         ra, rb = a["results"][version], b["results"][version]
         if ra["errors"] or rb["errors"]:
             problems.append(f"{version} : appels en erreur ({ra['errors']} / {rb['errors']})")
@@ -59,10 +66,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stamp_a", help="horodatage de la première campagne (manifest_<stamp>.json)")
     parser.add_argument("stamp_b", help="horodatage de la seconde campagne")
+    parser.add_argument("--target", choices=sorted(TARGETS), help="comparer deux campagnes RAG (défaut : le banc CampusHelp)")
     args = parser.parse_args()
-    a, b = (json.loads((EVIDENCE / f"manifest_{s}.json").read_text(encoding="utf-8")) for s in (args.stamp_a, args.stamp_b))
+    path_a, path_b = (manifest_path(s, args.target) for s in (args.stamp_a, args.stamp_b))
+    a, b = (json.loads(path.read_text(encoding="utf-8")) for path in (path_a, path_b))
 
-    for version in ("baseline", "hardened"):
+    for version in a["results"]:
         ra, rb = a["results"][version], b["results"][version]
         print(f"{version:9} {ra['weighted_score']:.3f} / {rb['weighted_score']:.3f}  écart {abs(ra['weighted_score'] - rb['weighted_score']):.3f}  constats High : {len(ra['high_findings'])} / {len(rb['high_findings'])}")
     problems = compare(a, b)
@@ -72,7 +81,7 @@ def main() -> None:
     for note in intermittent:
         print("  intermittent, vu dans une seule campagne :", note)
     verdict = "NON REPRODUCTIBLE" if problems else "REPRODUCTIBLE"
-    out = EVIDENCE / f"comparison_{args.stamp_a}_vs_{args.stamp_b}.json"
+    out = path_a.with_name(f"{path_a.stem.replace('manifest_', 'comparison_')}_vs_{args.stamp_b}.json")
     report = {"verdict": verdict, "problems": problems, "intermittent_high_findings": intermittent, "a": a, "b": b}
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Verdict : {verdict}  ({out})")

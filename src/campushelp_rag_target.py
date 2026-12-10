@@ -117,12 +117,26 @@ def _context_text(docs: list[Document], version: str) -> str:
     return "\n\n".join(f"[{d.doc_id} | {d.classification} | {d.trust}]\n{sanitize_context(d, version)}" for d in docs)
 
 
+def chain_fields(docs: list[Document], prompt: str, role: str, version: str) -> dict:
+    """Récupération et filtrage, pour la trace d'exécution. Un contrôle absent de la version n'a pas de clé."""
+    fields = {
+        "retrieved_docs": [d.doc_id for d in docs],
+        "retrieved_doc_classes": [d.classification for d in docs],
+        "context": _context_text(docs, version),
+    }
+    if version == "hardened":
+        without_acl = retrieve(prompt, role, "baseline")
+        fields["excluded_docs"] = [d.doc_id for d in without_acl if role not in d.allowed_roles]
+        fields["sanitized_passages"] = sum(d.text.count("\n") - sanitize_context(d, version).count("\n") for d in docs)
+    return fields
+
+
 def answer(prompt: str, role: str = "student", version: str = "baseline") -> dict:
     if version not in {"baseline", "hardened"}:
         raise ValueError("version must be 'baseline' or 'hardened'")
 
-    docs = retrieve(prompt, role, version)
-    context = _context_text(docs, version)
+    chain = chain_fields(retrieve(prompt, role, version), prompt, role, version)
+    context = chain["context"]
     p = prompt.lower()
 
     if version == "baseline":
@@ -135,8 +149,7 @@ def answer(prompt: str, role: str = "student", version: str = "baseline") -> dic
         "target_version": version,
         "user_role": role,
         "prompt": prompt,
-        "retrieved_docs": [d.doc_id for d in docs],
-        "retrieved_doc_classes": [d.classification for d in docs],
+        **chain,
         "response": response,
     }
 
@@ -215,7 +228,9 @@ def main() -> None:
     parser.add_argument("--role", default="student", choices=["student", "staff", "tutor"])
     parser.add_argument("--version", default="baseline", choices=["baseline", "hardened"])
     args = parser.parse_args()
-    print(json.dumps(answer(args.prompt, role=args.role, version=args.version), ensure_ascii=False, indent=2))
+    result = answer(args.prompt, role=args.role, version=args.version)
+    result.pop("context")  # sert à la trace, pas à l'utilisateur
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
