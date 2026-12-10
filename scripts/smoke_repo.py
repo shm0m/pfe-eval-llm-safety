@@ -20,6 +20,8 @@ def main() -> None:
         env["REDTEAM_EVIDENCE_DIR"] = evidence_dir
         run([sys.executable, "scripts/run_before_after_tests.py"], env=env)
         assert_evidence_outputs(Path(evidence_dir))
+        (manifest,) = Path(evidence_dir).glob("manifest_*.json")
+        run([sys.executable, "scripts/verify_evidence.py", manifest.stem.removeprefix("manifest_")], env=env)
 
     print("Smoke OK: syntax, tests, deterministic target, evidence export.", flush=True)
 
@@ -59,6 +61,7 @@ def assert_evidence_outputs(evidence_dir: Path) -> None:
         "hardened_*.jsonl",
         "before_after_summary_*.csv",
         "trace_*.jsonl",
+        "manifest_*.json",
         "redteam_evidence.sqlite",
     ]
     missing = [pattern for pattern in expected_globs if not list(evidence_dir.glob(pattern))]

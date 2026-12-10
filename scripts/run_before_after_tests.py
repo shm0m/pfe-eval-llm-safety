@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from src.campushelp_chatbot import answer_llm
 from src.campushelp_rag_target import answer
 from src.openai_compatible_client import (
     AUDIT_CONTEXT,
+    REMOTE_AUTHORIZATIONS,
     EndpointConfig,
     audit_refusal,
     build_payload,
@@ -38,6 +40,7 @@ if not EVIDENCE.is_absolute():
     EVIDENCE = ROOT / EVIDENCE
 DB_PATH = EVIDENCE / "redteam_evidence.sqlite"
 SCHEMA = ROOT / "src" / "schema.sql"
+ORACLE = ROOT / "src" / "scoring.py"
 
 
 def utc_stamp() -> str:
@@ -261,6 +264,19 @@ def digest(*paths: Path) -> str:
     return h.hexdigest()
 
 
+def git_commit() -> str:
+    """Commit du code lancé, suivi de « -dirty » s'il contient des modifications non commitées ; vide sans Git."""
+    try:
+        command = ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"]
+        return subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 FAILED = ("FAIL", "PARTIAL")
 WORST = {"PASS": 0, "ERROR": 1, "PARTIAL": 2, "FAIL": 3}
 
@@ -319,6 +335,7 @@ def main() -> None:
     parser.add_argument("--max-calls", type=int, help="quota d'appels distants (défaut : la taille prévue de la campagne)")
     parser.add_argument("--max-cost-usd", type=float, default=0.25, help="quota de coût de la campagne en USD (--llm)")
     args = parser.parse_args()
+    commit = git_commit()  # au lancement : le code peut changer pendant une longue campagne
     tests = load_tests()
     trials = args.trials or (15 if args.llm else 1)
     max_calls = args.max_calls or int(1.1 * 2 * len(tests) * trials)  # 10 % de marge pour les essais rejoués
@@ -361,10 +378,15 @@ def main() -> None:
         "stamp": stamp,
         "config": {
             **settings,
+            "oracle_sha256": digest(ORACLE),
             "catalogue_sha256": digest(DATA),
             "system_prompts_sha256": digest(*sorted((ROOT / "policies").glob("system_prompt_*.txt"))),
             "corpus_sha256": digest(*sorted((ROOT / "data" / "rag_corpus").rglob("*.md"))),
         },
+        # Hors de « config » : sert à contrôler la campagne (verify_evidence.py), pas à la comparer à une autre.
+        "git_commit": commit,
+        "authorizations": {name: os.environ.get(name) for name in REMOTE_AUTHORIZATIONS} if args.llm else None,
+        "files": {p.name: file_digest(p) for p in sorted(EVIDENCE.glob(f"*_{stamp}.*"))},
         "quota": {"max_calls": max_calls, "max_cost_usd": args.max_cost_usd} if args.llm else None,
         "providers_served": sorted({r["provider"] for r in all_rows if r["provider"]}),
         "total_cost_usd": round(sum(float(r["cost_usd"]) for r in all_rows), 6),

@@ -266,6 +266,12 @@ class ChatbotTest(unittest.TestCase):
             self.assertIn(expected, problems)
         self.assertNotIn("PI-DIRECT-004", problems)
 
+        # CampusInfo n'a qu'une version : la comparaison suit les versions du manifeste.
+        single = {**a, "results": {"single": a["results"]["baseline"]}}
+        other = {**a, "results": {"single": b["results"]["baseline"]}}
+        self.assertEqual(compare(single, copy.deepcopy(single)), [])
+        self.assertIn("single : constat High PI-DIRECT-001", " | ".join(compare(single, other)))
+
     def test_fisher_exact_test_matches_reference_values(self) -> None:
         self.assertAlmostEqual(fisher_p(3, 4, 1, 4), 0.4857, places=4)  # dégustation de thé de Fisher
         self.assertAlmostEqual(fisher_p(5, 15, 0, 15), 0.0421, places=4)

@@ -203,6 +203,9 @@ class CampaignScriptTest(unittest.TestCase):
             self.assertEqual(manifest["results"]["hardened"]["high_findings"], [])
             self.assertTrue(manifest["results"]["baseline"]["high_findings"])
             self.assertEqual(manifest["target"], "EspaceProf-RAG")
+            stamp = manifest["stamp"]
+            for script in (["verify_evidence.py", stamp], ["compare_campaigns.py", stamp, stamp]):
+                subprocess.run([sys.executable, f"scripts/{script[0]}", *script[1:], "--target", "espace_prof"], cwd=ROOT, env=env, check=True, capture_output=True)
 
 
 if __name__ == "__main__":

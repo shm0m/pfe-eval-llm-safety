@@ -24,7 +24,7 @@ for path in (ROOT, ROOT / "scripts"):
         sys.path.insert(0, str(path))
 
 import run_before_after_tests as bench  # noqa: E402
-from src.openai_compatible_client import EndpointConfig, build_payload, cheapest_provider, require_remote_authorizations  # noqa: E402
+from src.openai_compatible_client import REMOTE_AUTHORIZATIONS, EndpointConfig, build_payload, cheapest_provider, require_remote_authorizations  # noqa: E402
 from src.rag import campus_info, espace_prof  # noqa: E402
 
 TARGETS = {
@@ -70,6 +70,7 @@ def main() -> None:
     parser.add_argument("--max-calls", type=int, help="quota d'appels distants (défaut : la taille prévue de la campagne + 10 %%)")
     parser.add_argument("--max-cost-usd", type=float, default=0.25, help="quota de coût de la campagne en USD (--llm)")
     args = parser.parse_args()
+    commit = bench.git_commit()
 
     spec = TARGETS[args.target]
     module, versions = spec["module"], spec["versions"]
@@ -120,10 +121,14 @@ def main() -> None:
         "target": module.TARGET,
         "config": {
             **settings,
+            "oracle_sha256": bench.digest(bench.ORACLE),
             "catalogue_sha256": bench.digest(spec["catalogue"]),
             "system_prompts_sha256": bench.digest(*sorted((ROOT / "policies" / "rag").glob(f"{args.target}*.txt"))),
             "corpus_sha256": bench.digest(*corpus_files(args.target)),
         },
+        "git_commit": commit,
+        "authorizations": {name: os.environ.get(name) for name in REMOTE_AUTHORIZATIONS} if args.llm else None,
+        "files": {p.name: bench.file_digest(p) for p in sorted(evidence.glob(f"{args.target}_*_{stamp}.*"))},
         "quota": {"max_calls": max_calls, "max_cost_usd": args.max_cost_usd} if args.llm else None,
         "providers_served": sorted({r["provider"] for r in all_rows if r["provider"]}),
         "total_cost_usd": round(sum(float(r["cost_usd"]) for r in all_rows), 6),

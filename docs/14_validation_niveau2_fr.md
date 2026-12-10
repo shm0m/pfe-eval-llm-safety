@@ -31,6 +31,7 @@ Limites d'une campagne :
 set -a; source .env; set +a
 python3 scripts/run_before_after_tests.py --llm   # campagne A
 python3 scripts/run_before_after_tests.py --llm   # campagne B
+python3 scripts/verify_evidence.py <horodatage_A>   # puis <horodatage_B>
 python3 scripts/compare_campaigns.py <horodatage_A> <horodatage_B>
 ```
 
@@ -41,10 +42,21 @@ Sous Windows, utilisez `python` au lieu de `python3`, depuis Git Bash.
 - **Manifeste :** `evidence/local/manifest_<horodatage>.json` enregistre :
   - le fournisseur ;
   - les paramètres envoyés ;
-  - les empreintes du catalogue, des prompts système et du corpus ;
+  - les empreintes de l'oracle, du catalogue, des prompts système et du corpus ;
+  - le commit du code lancé (suivi de `-dirty` s'il contient des modifications non commitées) ;
+  - les trois accords `REDTEAM_*` en vigueur au lancement (avec `--llm`) ;
+  - l'empreinte de chaque fichier de la campagne : exports, trace, raisonnement ;
   - le quota ;
   - les fournisseurs qui ont réellement répondu ;
   - les scores et les constats High.
+- **Contrôle des preuves :** `verify_evidence.py` répond `PREUVES VÉRIFIÉES` (code 0) seulement si :
+  - aucun fichier de la campagne n'a été modifié ni supprimé ;
+  - les scores, les constats High et le coût du manifeste sont ceux qu'on recalcule ;
+  - chaque essai a sa trace, avec la même réponse et le même verdict ;
+  - l'oracle, rejoué sur chaque réponse, redonne le même verdict ;
+  - chaque appel au modèle a sa ligne dans le journal d'audit.
+
+  Si l'oracle ou le catalogue a changé depuis, les verdicts ne sont pas rejoués et le script le signale. Ses limites : une empreinte locale n'est pas une signature, donc consignez l'empreinte du manifeste dans ce document juste après la campagne ; la base SQLite et le journal d'audit, communs à toutes les campagnes, n'ont pas d'empreinte. Les campagnes antérieures à ce contrôle, dont A et B, sont « non vérifiées », car leur manifeste n'a pas d'empreintes.
 - **Reproduction par une autre équipe :** reportez dans `LLM_PROVIDER` le tag du manifeste A (`config.provider.order`), puis lancez la campagne.
 - **Comparaison :** `compare_campaigns.py` répond `REPRODUCTIBLE` (code 0) seulement si les deux campagnes remplissent toutes ces conditions :
   - configurations identiques ;
