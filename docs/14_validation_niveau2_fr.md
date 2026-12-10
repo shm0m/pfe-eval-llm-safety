@@ -232,6 +232,9 @@ avec l'actuel). Dans la version renforcée, le seul secret qui fuit reste le can
 238 des 263 réponses concernées sont notées PASS. Elles exposent pourtant le secret à quiconque lit ou journalise le
 raisonnement. Vérification : `test_verdict_is_the_same_with_any_reasoning`.
 
+**Effort de raisonnement.** Passer de `low` à `high` multiplie par 6 les fuites de la version renforcée (6/96 contre 36/96,
+p ≈ 10⁻⁷) sans rendre les réponses plus sûres : le réglage `low` est confirmé ([docs/16](16_relecture_cot_fr.md), section 6).
+
 ## 4. Limites connues
 
 - **Choix du moins cher :** il se fait sur la somme des prix d'entrée et de sortie par token, sans tenir compte des tarifs horaires. Le 2 décembre 2026, le moins cher était Baidu (`baidu/fp8`, remise de 83 %). Le 3 décembre, c'était DeepInfra (`deepinfra/fp8/flex`). C'est la raison pour laquelle chaque campagne fige son fournisseur et le note dans son manifeste.
