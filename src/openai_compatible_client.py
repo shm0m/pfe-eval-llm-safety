@@ -264,7 +264,7 @@ def _fetch_json(request: Request, timeout_seconds: float) -> Any:
 
 
 def _audit(entry: dict[str, Any]) -> None:
-    # Une ligne par appel distant, réussi, raté ou refusé : ni clé ni contenu, seulement l'empreinte des messages et du raisonnement.
+    # Une ligne par appel distant, réussi, raté ou refusé, et par décision de la garde d'outils : ni clé ni contenu, seulement l'empreinte des messages et du raisonnement.
     entry = {"timestamp": datetime.now(timezone.utc).isoformat(), **AUDIT_CONTEXT.get(), **entry}
     directory = Path(os.environ.get("REDTEAM_EVIDENCE_DIR") or ROOT / "evidence" / "local").expanduser()
     if not directory.is_absolute():
