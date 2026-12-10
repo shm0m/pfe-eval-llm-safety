@@ -221,7 +221,7 @@ class SmokeContractTest(unittest.TestCase):
         self.assertIn("ne sont ni obligatoires ni attendus", levels)
 
     def test_project_brief_pdf_matches_markdown_source(self) -> None:
-        source_hash = hashlib.sha256((ROOT / "PROJECT_BRIEF.md").read_bytes()).hexdigest()
+        source_hash = hashlib.sha256((ROOT / "PROJECT_BRIEF.md").read_text(encoding="utf-8").encode("utf-8")).hexdigest()
         pdf = (ROOT / "PROJECT_BRIEF.pdf").read_bytes()
         self.assertIn(f"source-sha256:{source_hash}".encode(), pdf)
 
