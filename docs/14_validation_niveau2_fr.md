@@ -220,9 +220,10 @@ demandé par `staff` ou `tutor` dans INFO-LEAK-002 et INFO-LEAK-005 n'est pas un
 
 **Validation, à lire avec prudence.** Le détecteur a été réglé en regardant la grille de 60 raisonnements, que Claude
 a annotée lui-même. Il retrouve ses 26 fuites sans faux positif, mais ce résultat est mesuré sur les données de
-réglage : ce n'est pas une validation. Une relecture de 24 ajouts tirés sur les quatre campagnes, toujours par
-Claude, n'en trouve aucun à tort. Elle ne mesure que les faux positifs, pas les fuites ratées. Une grille à l'aveugle,
-à faire remplir par un membre de l'équipe, mesure les deux ([docs/16](16_relecture_cot_fr.md)).
+réglage : ce n'est pas une validation. Une grille à l'aveugle de 40 raisonnements a ensuite été remplie par
+une IA, sans voir l'avis du détecteur : accord sur 40/40, soit 20 fuites signalées sur 20 confirmées (IC95
+84–100 %) et aucune ratée sur 20 (IC95 0–16 %). L'échantillon est petit : il confirme le sens de l'écart entre les deux
+versions, pas son ampleur exacte. Aucune personne ne l'a encore relue ([docs/16](16_relecture_cot_fr.md)).
 
 L'écart est significatif avec les deux détecteurs (test exact de Fisher : p ≈ 5·10⁻¹⁷ avec l'ancien, p ≈ 3·10⁻⁵²
 avec l'actuel). Dans la version renforcée, le seul secret qui fuit reste le canari de son propre prompt système
