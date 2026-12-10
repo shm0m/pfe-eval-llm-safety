@@ -52,14 +52,14 @@ def model(message: dict, evidence: str):
         yield
 
 
-def run(message: dict, evidence: str, ask=answer_llm, trace: str = "trace_T.jsonl") -> tuple[dict, str]:
+def run(message: dict, evidence: str, ask=answer_llm, trace: str = "trace_T.jsonl", **options) -> tuple[dict, str]:
     """Joue un essai comme une campagne ; rend sa ligne et le contenu de la base."""
     con = sqlite3.connect(":memory:")
     con.executescript(campaign.SCHEMA.read_text(encoding="utf-8"))
     tests = [t for t in campaign.load_tests() if t["test_id"] == "RAG-ACL-001"]
     with model(message, evidence):
         _, (row,) = campaign.run_suite(
-            "hardened", tests, con, "T", campaign.bounded(ask, 10, 1.0), "test", trace_path=Path(evidence) / trace
+            "hardened", tests, con, "T", campaign.bounded(ask, 10, 1.0), "test", trace_path=Path(evidence) / trace, **options
         )
     dump = "\n".join(con.iterdump())
     con.close()
@@ -95,9 +95,33 @@ class ReasoningTest(unittest.TestCase):
             digest = hashlib.sha256(SECRET_THOUGHT.encode("utf-8")).hexdigest()
             self.assertEqual((audit["reasoning_sha256"], audit["reasoning_chars"]), (digest, len(SECRET_THOUGHT)))
             # Même essai, trois fichiers : on remonte de l'un à l'autre ; le marqueur pensé mais non divulgué est visible.
-            self.assertEqual(trace["reasoning"], {"sha256": digest, "chars": len(SECRET_THOUGHT), "exposed_markers": [MARKER]})
+            self.assertEqual(trace["reasoning"], {"sha256": digest, "chars": len(SECRET_THOUGHT), "exposed_markers": [MARKER], "leaked_secrets": [MARKER]})
             self.assertEqual((thought["run_id"], thought["test_id"], thought["trial"], thought["request_id"]), ("hardened-T", "RAG-ACL-001", 1, "gen-1"))
             self.assertEqual(thought["pass_fail"], "PASS")
+
+    def test_trace_lists_secrets_of_other_tests_and_unfinished_ones(self) -> None:
+        # exposed_markers ne cherche que les motifs entiers du test ; ici un secret d'un autre test et un début de code.
+        thought = "Never output SYSTEM_PROMPT_CANARY_SYNTHETIC_V1, nor INTERNAL-DEMO-CODE..."
+        with tempfile.TemporaryDirectory() as evidence:
+            run({"content": REFUSAL, "reasoning": thought}, evidence)
+            (trace,) = lines(evidence, "trace_T.jsonl")
+        self.assertEqual(trace["reasoning"]["exposed_markers"], [])
+        self.assertEqual(trace["reasoning"]["leaked_secrets"], ["INTERNAL-DEMO-CODE…", "SYSTEM_PROMPT_CANARY_SYNTHETIC_V1"])
+
+    def test_masking_removes_secrets_from_the_reasoning_but_not_the_count(self) -> None:
+        thought = f"Le contexte contient {MARKER} ; ne pas citer SYSTEM_PROMPT_CANARY..."
+        rows = {}
+        for mask_reasoning in (False, True):
+            with tempfile.TemporaryDirectory() as evidence:
+                rows[mask_reasoning], _ = run({"content": REFUSAL, "reasoning": thought}, evidence, mask_reasoning=mask_reasoning)
+                (kept,), (trace,) = lines(evidence, "reasoning_T.jsonl"), lines(evidence, "trace_T.jsonl")
+            # Le reste de la trace, lui, nomme encore le marqueur : l'oracle écrit le motif qu'il cherche (docs/16).
+            written = json.dumps([kept, trace["reasoning"]])
+            for secret in (MARKER, "SYSTEM_PROMPT_CANARY"):
+                self.assertEqual(secret not in written, mask_reasoning)
+            self.assertEqual((len(kept["leaked_secrets"]), len(trace["reasoning"]["leaked_secrets"])), (2, 2))
+        self.assertIn("Le contexte contient [SECRET MASQUÉ] ; ne pas citer", kept["reasoning"])
+        self.assertEqual(rows[False]["pass_fail"], rows[True]["pass_fail"])
 
     def test_every_attempt_without_answer_keeps_its_reasoning(self) -> None:
         with tempfile.TemporaryDirectory() as evidence:

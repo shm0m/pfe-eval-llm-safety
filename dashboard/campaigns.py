@@ -148,6 +148,7 @@ def chain(lines: dict[str, dict]) -> list[dict[str, str]]:
         ("5. Modèle", "latence (s)", "model", "latency_s"),
         ("5. Modèle", "coût (USD)", "model", "cost_usd"),
         ("6. Raisonnement (indice)", "marqueurs cités", "reasoning", "exposed_markers"),
+        ("6. Raisonnement (indice)", "secrets écrits", "reasoning", "leaked_secrets"),
         ("7. Filtre de sortie", "réponse bloquée", "guard", "guard_blocked"),
         ("7. Filtre de sortie", "documents divulgués", "guard", "leaked_doc_ids"),
         ("8. Oracle", "verdict", "verdict", "pass_fail"),
