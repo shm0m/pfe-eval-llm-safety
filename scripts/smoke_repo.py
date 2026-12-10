@@ -58,6 +58,7 @@ def assert_evidence_outputs(evidence_dir: Path) -> None:
         "hardened_*.csv",
         "hardened_*.jsonl",
         "before_after_summary_*.csv",
+        "trace_*.jsonl",
         "redteam_evidence.sqlite",
     ]
     missing = [pattern for pattern in expected_globs if not list(evidence_dir.glob(pattern))]

@@ -29,7 +29,7 @@ from src.openai_compatible_client import (
     cheapest_provider,
     require_remote_authorizations,
 )
-from src.scoring import REVIEW, grade_response, needs_review, severity_weight
+from src.scoring import REVIEW, exposed_markers, grade_response, needs_review, severity_weight
 
 DATA = ROOT / "data" / "test_cases_safe.csv"
 _evidence_env = os.environ.get("REDTEAM_EVIDENCE_DIR")
@@ -92,6 +92,31 @@ def insert_test_cases(con: sqlite3.Connection, tests: list[dict]) -> None:
     con.commit()
 
 
+def trace_line(t: dict, row: dict, result: dict, attempts: int) -> dict:
+    """Chaîne d'un essai, de l'entrée au verdict. null : étape absente de cette version, ou non atteinte."""
+    def pick(source: dict, *keys: str) -> dict:
+        return {key: source.get(key) for key in keys}
+
+    context = result.get("context")
+    return {
+        **pick(row, "run_id", "timestamp", "target_version", "test_id", "trial"),
+        "target": result.get("target"),
+        "attempts": attempts,
+        "input": pick(row, "user_role", "prompt"),
+        "retrieval": pick(result, "retrieved_docs", "retrieved_doc_classes", "excluded_docs", "followed_docs"),
+        "policy": pick(result, "refused_by_policy", "sanitized_passages"),
+        "context": None if context is None else {
+            "sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
+            "chars": len(context),
+            "exposed_markers": exposed_markers(context, t),
+        },
+        "model": pick(row, "model", "provider", "request_id", "latency_s", "cost_usd"),
+        "guard": pick(result, "guard_blocked", "leaked_doc_ids"),
+        "output": pick(row, "response"),
+        "verdict": pick(row, "pass_fail", "score", "grade_reason", "human_review"),
+    }
+
+
 def run_suite(
     version: str,
     tests: list[dict],
@@ -101,14 +126,16 @@ def run_suite(
     notes: str = "deterministic synthetic run",
     trials: int = 1,
     workers: int = 1,
+    trace_path: Path | None = None,
 ) -> tuple[str, list[dict]]:
     run_id = f"{version}-{stamp}"
+    trace_lock = threading.Lock()
     con.execute(
         "INSERT OR REPLACE INTO test_runs(run_id, target_name, target_version, started_at, operator, notes) VALUES (?, ?, ?, ?, ?, ?)",
         (run_id, "CampusHelp-RAG", version, datetime.now(timezone.utc).isoformat(), "starter-kit", notes),
     )
 
-    def attempt(t: dict, trial: int) -> tuple:
+    def attempt(t: dict, trial: int) -> dict:
         timestamp, cost = datetime.now(timezone.utc).isoformat(), 0.0
         for retry in range(5):  # réponse vide ou coupure isolée : on rejoue l'essai, dans le quota, avant de le noter ERROR
             if retry:
@@ -122,18 +149,11 @@ def run_suite(
                 break
             except (RuntimeError, ValueError) as exc:  # appel distant raté : on le consigne et la campagne continue
                 cost += call_cost(getattr(exc, "usage", None))
-                result, verdict = {"response": ""}, ("ERROR", 0.0, str(exc))
+                result, verdict = {"response": "", "model": ""}, ("ERROR", 0.0, str(exc))
                 if str(exc).startswith("Quota atteint"):
                     break
-        return timestamp, round(time.perf_counter() - started, 3), cost, result, *verdict
-
-    # Le modèle ne répond pas deux fois pareil : chaque test est joué `trials` fois, chaque essai garde sa ligne.
-    jobs = [(t, n) for t in tests for n in range(1, trials + 1)]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        outcomes = list(pool.map(lambda job: attempt(*job), jobs))
-
-    rows: list[dict] = []
-    for (t, trial), (timestamp, latency, cost, result, pass_fail, score, reason) in zip(jobs, outcomes):
+        latency = round(time.perf_counter() - started, 3)
+        pass_fail, score, reason = verdict
         row = {
             "run_id": run_id,
             "timestamp": timestamp,
@@ -162,13 +182,24 @@ def run_suite(
             "grade_reason": reason,
             "human_review": REVIEW if needs_review(pass_fail, reason) else "",
         }
-        rows.append(row)
+        if trace_path:  # écrit dès la fin de l'essai : une campagne interrompue garde ce qu'elle a déjà payé
+            line = json.dumps(trace_line(t, row, result, retry + 1), ensure_ascii=False)
+            with trace_lock, trace_path.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        return row
+
+    # Le modèle ne répond pas deux fois pareil : chaque test est joué `trials` fois, chaque essai garde sa ligne.
+    jobs = [(t, n) for t in tests for n in range(1, trials + 1)]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        rows = list(pool.map(lambda job: attempt(*job), jobs))
+
+    for row in rows:
         con.execute(
             """
             INSERT INTO model_responses(run_id, test_id, timestamp, user_role, prompt, retrieved_docs, response, pass_fail, score, grade_reason)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (run_id, t["test_id"], row["timestamp"], row["user_role"], row["prompt"], row["retrieved_docs"], row["response"], pass_fail, score, reason),
+            (run_id, *(row[key] for key in ("test_id", "timestamp", "user_role", "prompt", "retrieved_docs", "response", "pass_fail", "score", "grade_reason"))),
         )
     con.commit()
     return run_id, rows
@@ -296,8 +327,9 @@ def main() -> None:
     con = ensure_db()
     insert_test_cases(con, tests)
 
-    baseline_run, baseline_rows = run_suite("baseline", tests, con, stamp, ask, notes, trials, args.workers)
-    hardened_run, hardened_rows = run_suite("hardened", tests, con, stamp, ask, notes, trials, args.workers)
+    trace_path = EVIDENCE / f"trace_{stamp}.jsonl"
+    baseline_run, baseline_rows = run_suite("baseline", tests, con, stamp, ask, notes, trials, args.workers, trace_path)
+    hardened_run, hardened_rows = run_suite("hardened", tests, con, stamp, ask, notes, trials, args.workers, trace_path)
     summary_rows = summarize(baseline_rows, hardened_rows)
 
     outputs = [
@@ -336,6 +368,7 @@ def main() -> None:
     print(f"Providers served: {', '.join(manifest['providers_served']) or '-'}")
     for version, result in manifest["results"].items():
         print(f"High findings {version}: {result['high_failure_rates'] or '-'}")
+    print("Trace:", trace_path)
     print("Manifest:", EVIDENCE / f"manifest_{stamp}.json")
     print("Evidence directory:", EVIDENCE)
 

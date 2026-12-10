@@ -101,7 +101,7 @@ def main() -> None:
 
     rows_by_version: dict[str, list[dict]] = {}
     for version in versions:
-        run_id, rows = bench.run_suite(version, tests, con, stamp, ask, notes, trials, args.workers)
+        run_id, rows = bench.run_suite(version, tests, con, stamp, ask, notes, trials, args.workers, evidence / f"{args.target}_trace_{stamp}.jsonl")
         con.execute("UPDATE test_runs SET target_name = ? WHERE run_id = ?", (module.TARGET, run_id))
         con.commit()
         rows_by_version[version] = rows

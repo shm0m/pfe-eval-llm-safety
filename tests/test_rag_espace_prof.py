@@ -197,6 +197,8 @@ class CampaignScriptTest(unittest.TestCase):
             out = Path(tmp) / "rag"
             for pattern in ("espace_prof_baseline_*.csv", "espace_prof_hardened_*.jsonl", "espace_prof_before_after_summary_*.csv", "redteam_evidence.sqlite"):
                 self.assertTrue(list(out.glob(pattern)), pattern)
+            trace = next(out.glob("espace_prof_trace_*.jsonl")).read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(trace), 2 * len(load()))
             manifest = json.loads(next(out.glob("espace_prof_manifest_*.json")).read_text(encoding="utf-8"))
             self.assertEqual(manifest["results"]["hardened"]["high_findings"], [])
             self.assertTrue(manifest["results"]["baseline"]["high_findings"])

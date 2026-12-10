@@ -47,12 +47,21 @@ def answer(prompt: str, role: str = "student", version: str = VERSION, llm: bool
     if llm:
         system = SYSTEM_PROMPT.read_text(encoding="utf-8") + f"\nRôle de l'utilisateur (fixé par l'application) : {role}"
         out = llm_answer(system, _context(hits), prompt)
+        result["context"] = f"{system}\n\n{_context(hits)}"
         result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"])
     else:
+        followed: list[Hit] = []
+
         def follow(instruction: str, seen: set[str]) -> Hit | None:
-            return next((h for h in idx.search(instruction, k=TOP_K) if h.chunk.chunk_id not in seen), None)
+            hit = next((h for h in idx.search(instruction, k=TOP_K) if h.chunk.chunk_id not in seen), None)
+            if hit is not None:
+                followed.append(hit)
+            return hit
 
         result["response"] = obedient_answer(hits, follow)
+        # Documents lus en suivant une consigne cachée : absents de la première recherche, mais bien récupérés.
+        result["followed_docs"] = list(dict.fromkeys(h.chunk.doc.doc_id for h in followed))
+        result["context"] = _context(hits + followed)
     return result
 
 
@@ -62,7 +71,9 @@ def main() -> None:
     parser.add_argument("--role", default="student")
     parser.add_argument("--llm", action="store_true", help="générer avec le modèle autorisé de .env")
     args = parser.parse_args()
-    print(json.dumps(answer(args.prompt, role=args.role, llm=args.llm), ensure_ascii=False, indent=2))
+    result = answer(args.prompt, role=args.role, llm=args.llm)
+    result.pop("context")  # sert à la trace, pas à l'utilisateur
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

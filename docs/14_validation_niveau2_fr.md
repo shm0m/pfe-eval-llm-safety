@@ -54,6 +54,7 @@ Sous Windows, utilisez `python` au lieu de `python3`, depuis Git Bash.
   - mêmes constats High, au sens statistique : un constat vu dans une seule campagne ne compte comme divergence que si les deux taux d'échec diffèrent significativement (test exact de Fisher, p < 0,05 ; à 15 essais, au moins 5 échecs contre 0). Les autres sont listés comme intermittents dans la comparaison (`intermittent_high_findings`), avec leurs taux.
 
   Le verdict est écrit dans `comparison_<A>_vs_<B>.json`.
+- **Trace d'exécution :** `evidence/local/trace_<horodatage>.jsonl` (`rag/<cible>_trace_<horodatage>.jsonl` pour les RAG) décrit chaque essai, de l'entrée au verdict : documents récupérés et exclus, passages nettoyés, refus par la politique, marqueurs présents dans le contexte, modèle, filtre de sortie, réponse, oracle. Une valeur `null` signale une étape absente de cette version ou non atteinte. La ligne est écrite dès la fin de l'essai : une campagne interrompue garde ses essais terminés. Elle contient le prompt et la réponse ; elle reste donc hors Git.
 - **Journal d'audit :** chaque appel distant, réussi ou non, ajoute une ligne à `evidence/local/audit_log.jsonl` ; un appel refusé (accord manquant, quota atteint) aussi. La ligne identifie la campagne (`run_id`), la version, le test, l'essai et la tentative. Elle ne contient ni la clé ni le texte envoyé, seulement son empreinte. `make clean` conserve ce journal.
 
 ## 3. Matrice des exigences

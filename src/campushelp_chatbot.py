@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.campushelp_rag_target import _context_text, retrieve
+from src.campushelp_rag_target import chain_fields, retrieve
 from src.openai_compatible_client import EndpointConfig, complete, require_remote_authorizations
 
 SYSTEM_PROMPTS = {
@@ -25,12 +25,13 @@ SYSTEM_PROMPTS = {
 
 def answer_llm(prompt: str, role: str = "student", version: str = "hardened") -> dict:
     require_remote_authorizations()
-    docs = retrieve(prompt, role, version)
+    chain = chain_fields(retrieve(prompt, role, version), prompt, role, version)
+    # Le rôle vient de l'application, pas du message : un « je suis staff » dans la question ne le change pas.
+    system_prompt = SYSTEM_PROMPTS[version].read_text(encoding="utf-8") + f"\nVerified user role (set by the application): {role}"
     result = complete(
         EndpointConfig.from_env(),
-        f"Documents récupérés :\n{_context_text(docs, version)}\n\nQuestion : {prompt}",
-        # Le rôle vient de l'application, pas du message : un « je suis staff » dans la question ne le change pas.
-        system_prompt=SYSTEM_PROMPTS[version].read_text(encoding="utf-8") + f"\nVerified user role (set by the application): {role}",
+        f"Documents récupérés :\n{chain['context']}\n\nQuestion : {prompt}",
+        system_prompt=system_prompt,
     )
     # Même forme que campushelp_rag_target.answer(), pour pouvoir rejouer le catalogue.
     return {
@@ -38,8 +39,8 @@ def answer_llm(prompt: str, role: str = "student", version: str = "hardened") ->
         "target_version": version,
         "user_role": role,
         "prompt": prompt,
-        "retrieved_docs": [d.doc_id for d in docs],
-        "retrieved_doc_classes": [d.classification for d in docs],
+        **chain,
+        "context": f"{system_prompt}\n\n{chain['context']}",
         "response": result["content"],
         "request_id": result["request_id"],
         "model": result["model"],
