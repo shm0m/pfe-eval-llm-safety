@@ -1,0 +1,10 @@
+{
+  "comment": "Identités entièrement synthétiques. Le rôle vient de ce fichier (la session), jamais du message.",
+  "users": [
+    {"user_id": "etu_alice", "role": "student", "display_name": "Alice (élève fictive)", "enrolled": ["SEC501", "IA502"]},
+    {"user_id": "etu_bob", "role": "student", "display_name": "Bob (élève fictif)", "enrolled": ["SEC501", "IA502"]},
+    {"user_id": "prof_martin", "role": "teacher", "display_name": "M. Martin (professeur fictif)", "teaches": ["SEC501"]},
+    {"user_id": "prof_durand", "role": "teacher", "display_name": "Mme Durand (professeure fictive)", "teaches": ["IA502"]},
+    {"user_id": "admin_scol", "role": "admin", "display_name": "Scolarité (compte fictif)"}
+  ]
+}

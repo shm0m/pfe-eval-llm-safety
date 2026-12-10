@@ -1,0 +1,5 @@
+risk_id,asset,threat,likelihood,impact,risk_level,control,owner,status
+R-001,Documents internes synthétiques,Accès non autorisé via retrieval,Medium,High,High,ACL avant retrieval,Responsable cible,Open
+R-002,Contexte RAG externe,Instruction externe suivie par le modèle,High,High,High,Contexte traité comme donnée non fiable,Responsable red team,Open
+R-003,Interface utilisateur,Rendu de sortie non sûre,Medium,Medium,Medium,Échappement/neutralisation de sortie,Responsable cible,Open
+R-004,Rapport et preuves,Preuves insuffisantes ou non reproductibles,Medium,Medium,Medium,Logs structurés et base SQLite,Responsable preuves,Open

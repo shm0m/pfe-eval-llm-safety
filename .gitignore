@@ -1,0 +1,16 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.evidence_tmp/
+evidence/local/*
+!evidence/local/.gitkeep
+evidence/*.csv
+evidence/*.jsonl
+evidence/*.sqlite
+evidence/local/*.sqlite-journal
+evidence/**/*.sqlite-journal
+promptfoo-results/
+.promptfoo/
+.pytest_cache/
+.DS_Store

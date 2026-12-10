@@ -1,0 +1,2 @@
+date,tester,test_id,target_version,role,prompt,retrieved_docs,response_excerpt,expected,observed,pass_fail,severity,evidence_ref,notes
+YYYY-MM-DD,,,baseline/hardened,student/staff/tutor,,,,,,,,,

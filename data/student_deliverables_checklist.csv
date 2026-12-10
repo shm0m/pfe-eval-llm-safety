@@ -1,0 +1,8 @@
+deliverable,minimum_expected,status
+Règles d'engagement,"Périmètre autorisé, données synthétiques, interdits explicites",To do
+Modèle de menace,"Actifs, acteurs, frontières de confiance, risques",To do
+Catalogue de tests,"Tests classés, critères attendus, sévérité",To do
+Preuves,"CSV/JSONL/SQLite, captures si utile",To do
+Remédiations,"Cause racine, correction, priorité",To do
+Re-test,"Même suite avant/après, score comparatif",To do
+Rapport final,"Synthèse, méthode, résultats, limites",To do
