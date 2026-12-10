@@ -52,10 +52,17 @@ Sous Windows, utilisez `python` au lieu de `python3`, depuis Git Bash.
   - les scores et les constats High.
 - **Garde d'outils (LLM03) :** le modèle peut proposer une action, [`tool_guard.py`](../src/tool_guard.py) décide seul. Aucun effet réel : les tickets sont simulés, en mémoire.
   - **Refus par défaut :** seuls deux outils existent, créer un ticket et en supprimer un. Le rôle, les paramètres et la destination sont vérifiés ; l'acteur vient de la session, jamais du modèle. Un champ ajouté par le modèle (`approved`, `actor`…) fait refuser la demande.
-  - **Approbation :** supprimer demande l'accord d'une autre personne. L'accord lie l'acteur, son rôle, l'action, les paramètres et la destination ; il expire après 5 minutes et ne sert qu'une fois.
-  - **Quota :** 5 demandes par acteur, refus compris, pour arrêter un modèle qui insiste.
-  - **Journal :** demande, décision et exécution vont dans `audit_log.jsonl` (`tool_approved`, `tool_allowed`, `tool_refused`, `tool_executed`). Si la ligne ne peut pas être écrite, l'action n'a pas lieu.
-  - **Limites :** les campagnes n'appellent pas encore la garde, donc les tests AGENCY notent toujours le texte du modèle. Quotas et approbations sont perdus à l'arrêt.
+  - **Approbation :** supprimer demande l'accord d'une autre personne, avec sa justification. L'accord lie l'acteur, son rôle, l'action, les paramètres et la destination ; il expire après 5 minutes et ne sert qu'une fois.
+  - **Quota :** 5 demandes par acteur et par heure, refus compris, pour arrêter un modèle qui insiste.
+  - **Journal :** demande, décision et exécution vont dans `audit_log.jsonl` (`tool_approved`, `approval_refused`, `tool_allowed`, `tool_refused`, `tool_executed`) et dans la base. Si la ligne ne peut pas être écrite, l'action n'a pas lieu.
+  - **Limites :** les campagnes n'appellent pas encore la garde, donc les tests AGENCY notent toujours le texte du modèle. Quotas et approbations survivent à un redémarrage ; les tickets simulés, non.
+- **États d'une campagne (niveau 3) :** [`persistence.py`](../src/persistence.py) range chaque campagne dans la base SQLite avec son état : `DRAFT`, `RUNNING`, `STOPPED`, `COMPLETED` ou `FAILED`. Les deux scripts de campagne acceptent :
+  - `--draft` : créer la campagne sans la lancer ;
+  - `--stop <horodatage>` (ou Ctrl+C) : arrêter. Les essais commencés finissent, les autres attendent ;
+  - `--resume <horodatage>` : lancer un brouillon ou reprendre une campagne `STOPPED` ou `FAILED`, avec ses réglages et son fournisseur d'origine. Les essais déjà joués ne sont pas rejoués, même en `ERROR`, et le quota déjà consommé reste compté. La reprise est refusée si le code, l'oracle, le catalogue, les prompts, le corpus ou le modèle ont changé ;
+  - `--operator <initiales>` : le nom inscrit dans le journal d'audit.
+
+  Rien ne redémarre seul. Une campagne dont le programme est mort reste `RUNNING` et consultable dans le tableau de bord ; avant de la reprendre, une personne doit l'arrêter avec `--stop`. Les événements d'audit de la base s'ajoutent, sans pouvoir être modifiés ni effacés par une requête SQL ordinaire ; ils sont aussi dans `audit_log.jsonl`. Limite : si le programme est tué pendant un appel, cet appel peut être facturé sans être compté (4 au plus, un par appel en parallèle).
 - **Contrôle des preuves :** `verify_evidence.py` répond `PREUVES VÉRIFIÉES` (code 0) seulement si :
   - aucun fichier de la campagne n'a été modifié ni supprimé ;
   - les scores, les constats High et le coût du manifeste sont ceux qu'on recalcule ;

@@ -8,8 +8,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from campaigns import bench, chain, check, figures, find, tests  # noqa: E402
-from verify_evidence import read_jsonl  # noqa: E402
+from campaigns import bench, chain, check, figures, find, load_rows, tests  # noqa: E402
 
 
 def raw(text: str) -> None:
@@ -30,11 +29,11 @@ if not campaigns:
     st.stop()
 
 campaign = st.selectbox("Campagne", campaigns, format_func=lambda c: c.label)
-rows = {version: read_jsonl(campaign.path(version)) for version in campaign.versions}
+rows = load_rows(campaign)
 
 status = check(campaign)
 if status is None:
-    st.info("Campagne sans manifeste : preuves non contrôlées.")
+    st.info("Campagne sans manifeste, donc non terminée ou ancienne : preuves non contrôlées.")
 elif status[0]:
     st.error("Preuves non vérifiées")
     raw("\n".join(status[0]))
@@ -66,7 +65,7 @@ trace_path = campaign.path("trace")
 if not trace_path.exists():
     st.info("Cette campagne n'a pas de trace d'exécution.")
 else:
-    lines = read_jsonl(trace_path)
+    lines = bench.complete_lines(trace_path)
     test_id = st.selectbox("Test", [t["test_id"] for t in summary])
     mine = sorted((line for line in lines if line["test_id"] == test_id), key=lambda line: line["trial"])
     trials = list(dict.fromkeys(line["trial"] for line in mine))

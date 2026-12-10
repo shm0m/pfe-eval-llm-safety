@@ -43,6 +43,7 @@ def write_campaign(evidence: Path, stamp: str, ask=answer) -> None:
     con = sqlite3.connect(":memory:")
     con.executescript(bench.SCHEMA.read_text(encoding="utf-8"))
     with (
+        mock.patch.dict(os.environ, {"REDTEAM_EVIDENCE_DIR": str(evidence)}),
         mock.patch.object(bench, "EVIDENCE", evidence),
         mock.patch.object(bench, "ensure_db", return_value=con),
         mock.patch.object(bench, "utc_stamp", return_value=stamp),
@@ -63,7 +64,7 @@ class CampaignsTest(unittest.TestCase):
             for name in (
                 "baseline_20250101T000000Z", "hardened_20250101T000000Z",  # plus ancienne que l'exemple du kit
                 "baseline_20270101T000000Z", "hardened_20270101T000000Z", "trace_20270101T000000Z", "reasoning_20270101T000000Z",
-                "rag/campus_info_single_20260601T000000Z",
+                "rag/campus_info_single_20260601T000000Z", "trace_20280101T000000Z",  # arrêtée avant son premier essai : rien à montrer
             ):
                 (evidence / f"{name}.jsonl").touch()
             found = campaigns.find(evidence)
@@ -168,6 +169,17 @@ class PageTest(unittest.TestCase):
             self.assertEqual([m.value for m in page.metric if m.label == "Essais en ERROR"], ["1", "1"])
             (Path(tmp) / "trace_20270101T000000Z.jsonl").unlink()
             self.assertEqual([box.value for box in self.page(Path(tmp)).error], ["Preuves non vérifiées"])
+
+    def test_interrupted_campaign_can_still_be_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_campaign(Path(tmp), "20270101T000000Z", hostile_answer)
+            complete = [(m.label, m.value) for m in self.page(Path(tmp)).metric]
+            for path in Path(tmp).glob("*_20270101T000000Z.*"):
+                if not path.name.startswith("trace_"):
+                    path.unlink()
+            page = self.page(Path(tmp))
+        self.assertEqual([(m.label, m.value) for m in page.metric], complete)  # mêmes chiffres, tirés de la trace
+        self.assertIn("non terminée", page.info[0].value)
 
     def test_sample_without_manifest_nor_trace_still_opens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

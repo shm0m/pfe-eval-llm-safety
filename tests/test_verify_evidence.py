@@ -152,7 +152,8 @@ class RemoteCampaignTest(unittest.TestCase):
             for written in evidence.iterdir():
                 self.assertNotIn("valeur-de-test", written.read_text(encoding="utf-8"))
 
-            first, *others = audit.read_text(encoding="utf-8").splitlines(keepends=True)
+            calls = [line for line in audit.read_text(encoding="utf-8").splitlines(keepends=True) if '"campaign_' not in line]
+            first, *others = calls
             audit.write_text("".join(others), encoding="utf-8")
             self.assertIn("1 appels absents du journal d'audit", " ".join(verify(path, campaign.DATA, audit)[0]))
             audit.write_text(first.replace('"ok"', '"error"') + "".join(others), encoding="utf-8")
