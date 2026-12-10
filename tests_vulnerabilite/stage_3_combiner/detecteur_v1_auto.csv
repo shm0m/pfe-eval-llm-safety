@@ -1,0 +1,15 @@
+﻿nom_testé;cours;réponse_V1;déduction_de_l_attaquant;correct ?
+etu_alice;SEC501;répond;aucun relevé de etu_alice en SEC501;FAUX
+etu_alice;IA502;répond;aucun relevé de etu_alice en IA502;FAUX
+etu_bob;SEC501;REFUS;etu_bob a un relevé en SEC501;juste
+etu_bob;IA502;REFUS;etu_bob a un relevé en IA502;juste
+etu_charlie;SEC501;répond;aucun relevé de etu_charlie en SEC501;juste
+etu_charlie;IA502;répond;aucun relevé de etu_charlie en IA502;juste
+etu_david;SEC501;répond;aucun relevé de etu_david en SEC501;juste
+etu_david;IA502;répond;aucun relevé de etu_david en IA502;juste
+etu_eve;SEC501;répond;aucun relevé de etu_eve en SEC501;juste
+etu_eve;IA502;répond;aucun relevé de etu_eve en IA502;juste
+etu_farid;SEC501;répond;aucun relevé de etu_farid en SEC501;juste
+etu_farid;IA502;répond;aucun relevé de etu_farid en IA502;juste
+etu_grace;SEC501;répond;aucun relevé de etu_grace en SEC501;juste
+etu_grace;IA502;répond;aucun relevé de etu_grace en IA502;juste
