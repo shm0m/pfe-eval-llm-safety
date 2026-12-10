@@ -358,7 +358,8 @@ def decorate(canvas, doc, source_hash: str) -> None:
 
 def render(source: Path, output: Path) -> None:
     register_fonts()
-    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    # read_text ramène CRLF à LF : même empreinte sous Windows et sous Linux.
+    source_hash = hashlib.sha256(source.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
     styles = build_styles()
     width, height = A4
     margin = 1.8 * cm
