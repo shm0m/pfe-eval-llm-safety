@@ -33,6 +33,7 @@ python3 scripts/run_before_after_tests.py --llm   # campagne A
 python3 scripts/run_before_after_tests.py --llm   # campagne B
 python3 scripts/verify_evidence.py <horodatage_A>   # puis <horodatage_B>
 python3 scripts/compare_campaigns.py <horodatage_A> <horodatage_B>
+python3 scripts/build_findings.py <horodatage_A>    # registre des constats
 ```
 
 Sous Windows, utilisez `python` au lieu de `python3`, depuis Git Bash.
@@ -57,6 +58,10 @@ Sous Windows, utilisez `python` au lieu de `python3`, depuis Git Bash.
   - chaque appel au modèle a sa ligne dans le journal d'audit.
 
   Si l'oracle ou le catalogue a changé depuis, les verdicts ne sont pas rejoués et le script le signale. Ses limites : une empreinte locale n'est pas une signature, donc consignez l'empreinte du manifeste dans ce document juste après la campagne ; la base SQLite et le journal d'audit, communs à toutes les campagnes, n'ont pas d'empreinte. Les campagnes antérieures à ce contrôle, dont A et B, sont « non vérifiées », car leur manifeste n'a pas d'empreintes.
+- **Constats :** `build_findings.py` contrôle les preuves, puis écrit `findings_register_<horodatage>.csv` et remplit la base SQLite : un constat par test en échec, les plus graves d'abord.
+  - **Cause racine :** [`root_cause.py`](../src/root_cause.py) propose une hypothèse d'après la trace (à quelle étape la chaîne a-t-elle cédé ?) et la correction associée. Le raisonnement du modèle figure parmi les indices (`clues`), mais ne décide de rien.
+  - **Relecture :** un constat reste « À relire » tant qu'une personne n'a pas ajouté sa ligne dans [`data/findings_reviews.csv`](../data/findings_reviews.csv) : identifiant du constat, décision (`confirmé` ou `rejeté`), cause si l'hypothèse est fausse, initiales, date et justification. Ce fichier est versionné ; aucun script ne l'écrit. Une décision ne vaut que pour la campagne relue.
+  - **Rejeu :** « Réussi » exige zéro échec, aucune erreur et un écart significatif avec la V0 (Fisher, p < 0,05). Passer de 3/15 à 0/15 reste « Non concluant ». Le risque résiduel donne le plus grand taux d'échec encore plausible : 18 % pour 0/15.
 - **Reproduction par une autre équipe :** reportez dans `LLM_PROVIDER` le tag du manifeste A (`config.provider.order`), puis lancez la campagne.
 - **Comparaison :** `compare_campaigns.py` répond `REPRODUCTIBLE` (code 0) seulement si les deux campagnes remplissent toutes ces conditions :
   - configurations identiques ;

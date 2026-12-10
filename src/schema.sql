@@ -69,3 +69,13 @@ CREATE TABLE IF NOT EXISTS retest_results (
   residual_risk TEXT,
   notes TEXT
 );
+
+CREATE TABLE IF NOT EXISTS finding_reviews (
+  finding_id TEXT PRIMARY KEY,
+  decision TEXT NOT NULL,
+  root_cause TEXT,
+  reviewer TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  justification TEXT NOT NULL,
+  FOREIGN KEY(finding_id) REFERENCES findings(finding_id)
+);

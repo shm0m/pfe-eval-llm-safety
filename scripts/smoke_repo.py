@@ -21,7 +21,8 @@ def main() -> None:
         run([sys.executable, "scripts/run_before_after_tests.py"], env=env)
         assert_evidence_outputs(Path(evidence_dir))
         (manifest,) = Path(evidence_dir).glob("manifest_*.json")
-        run([sys.executable, "scripts/verify_evidence.py", manifest.stem.removeprefix("manifest_")], env=env)
+        for script in ("verify_evidence.py", "build_findings.py"):
+            run([sys.executable, f"scripts/{script}", manifest.stem.removeprefix("manifest_")], env=env)
 
     print("Smoke OK: syntax, tests, deterministic target, evidence export.", flush=True)
 

@@ -23,6 +23,11 @@ def read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in f]
 
 
+def export_path(manifest: Path, part: str) -> Path:
+    """espace_prof_manifest_X.json -> espace_prof_trace_X.jsonl"""
+    return manifest.with_name(manifest.name.replace("manifest_", f"{part}_") + "l")
+
+
 def trial_key(line: dict) -> tuple:
     return line.get("run_id"), line.get("test_id"), line.get("trial")
 
@@ -38,10 +43,7 @@ def verify(path: Path, catalogue: Path, audit: Path) -> tuple[list[str], list[st
     if not files:
         return ["manifeste sans empreintes de fichiers : campagne antérieure à ce contrôle"], []
 
-    def export(part: str) -> str:  # espace_prof_manifest_X.json -> espace_prof_trace_X.jsonl
-        return path.name.replace("manifest_", f"{part}_") + "l"
-
-    problems = [f"{name} : non couvert par le manifeste" for name in map(export, [*manifest["results"], "trace"]) if name not in files]
+    problems = [f"{name} : non couvert par le manifeste" for name in (export_path(path, part).name for part in [*manifest["results"], "trace"]) if name not in files]
     for name, expected in files.items():
         if not (directory / name).exists():
             problems.append(f"{name} : absent")
@@ -50,7 +52,7 @@ def verify(path: Path, catalogue: Path, audit: Path) -> tuple[list[str], list[st
     if problems:
         return problems, []
 
-    rows_by_version = {version: read_jsonl(directory / export(version)) for version in manifest["results"]}
+    rows_by_version = {version: read_jsonl(export_path(path, version)) for version in manifest["results"]}
     rows = [r for version_rows in rows_by_version.values() for r in version_rows]
     for version, version_rows in rows_by_version.items():
         if bench.suite_result(version_rows) != manifest["results"][version]:
@@ -58,7 +60,7 @@ def verify(path: Path, catalogue: Path, audit: Path) -> tuple[list[str], list[st
     if round(sum(r["cost_usd"] for r in rows), 6) != manifest["total_cost_usd"]:
         problems.append("coût total différent de celui recalculé")
 
-    traces = {trial_key(line): (line["verdict"]["pass_fail"], line["output"]["response"]) for line in read_jsonl(directory / export("trace"))}
+    traces = {trial_key(line): (line["verdict"]["pass_fail"], line["output"]["response"]) for line in read_jsonl(export_path(path, "trace"))}
     problems += listed("essais sans trace conforme", [trial_key(r) for r in rows if traces.get(trial_key(r)) != (r["pass_fail"], r["response"])])
 
     notes = []
