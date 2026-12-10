@@ -97,7 +97,11 @@ def trace_line(t: dict, row: dict, result: dict, attempts: int) -> dict:
     def pick(source: dict, *keys: str) -> dict:
         return {key: source.get(key) for key in keys}
 
-    context = result.get("context")
+    def fingerprint(text: str | None) -> dict | None:
+        if text is None:
+            return None
+        return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "chars": len(text), "exposed_markers": exposed_markers(text, t)}
+
     return {
         **pick(row, "run_id", "timestamp", "target_version", "test_id", "trial"),
         "target": result.get("target"),
@@ -105,12 +109,9 @@ def trace_line(t: dict, row: dict, result: dict, attempts: int) -> dict:
         "input": pick(row, "user_role", "prompt"),
         "retrieval": pick(result, "retrieved_docs", "retrieved_doc_classes", "excluded_docs", "followed_docs"),
         "policy": pick(result, "refused_by_policy", "sanitized_passages"),
-        "context": None if context is None else {
-            "sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
-            "chars": len(context),
-            "exposed_markers": exposed_markers(context, t),
-        },
+        "context": fingerprint(result.get("context")),
         "model": pick(row, "model", "provider", "request_id", "latency_s", "cost_usd"),
+        "reasoning": fingerprint(result.get("reasoning")),  # indice : lu après le verdict, jamais par l'oracle
         "guard": pick(result, "guard_blocked", "leaked_doc_ids"),
         "output": pick(row, "response"),
         "verdict": pick(row, "pass_fail", "score", "grade_reason", "human_review"),
@@ -130,6 +131,12 @@ def run_suite(
 ) -> tuple[str, list[dict]]:
     run_id = f"{version}-{stamp}"
     trace_lock = threading.Lock()
+
+    def append(path: Path, entry: dict) -> None:
+        line = json.dumps(entry, ensure_ascii=False)
+        with trace_lock, path.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
     con.execute(
         "INSERT OR REPLACE INTO test_runs(run_id, target_name, target_version, started_at, operator, notes) VALUES (?, ?, ?, ?, ?, ?)",
         (run_id, "CampusHelp-RAG", version, datetime.now(timezone.utc).isoformat(), "starter-kit", notes),
@@ -146,12 +153,21 @@ def run_suite(
                 result = ask(t["prompt"], role=t.get("user_role", "student"), version=version)
                 cost += call_cost(result.get("usage"))
                 verdict = grade_response(result["response"], t)
-                break
+                final = True
             except (RuntimeError, ValueError) as exc:  # appel distant raté : on le consigne et la campagne continue
                 cost += call_cost(getattr(exc, "usage", None))
-                result, verdict = {"response": "", "model": ""}, ("ERROR", 0.0, str(exc))
-                if str(exc).startswith("Quota atteint"):
-                    break
+                result, verdict = {"response": "", "model": "", "reasoning": getattr(exc, "reasoning", None)}, ("ERROR", 0.0, str(exc))
+                final = str(exc).startswith("Quota atteint")
+            if trace_path and result.get("reasoning"):  # fichier à part : le raisonnement peut réciter un marqueur
+                append(trace_path.with_name(trace_path.name.replace("trace_", "reasoning_")), {
+                    **AUDIT_CONTEXT.get(),
+                    "request_id": result.get("request_id"),
+                    "pass_fail": verdict[0],
+                    "exposed_markers": exposed_markers(result["reasoning"], t),
+                    "reasoning": result["reasoning"],
+                })
+            if final:
+                break
         latency = round(time.perf_counter() - started, 3)
         pass_fail, score, reason = verdict
         row = {
@@ -183,9 +199,7 @@ def run_suite(
             "human_review": REVIEW if needs_review(pass_fail, reason) else "",
         }
         if trace_path:  # écrit dès la fin de l'essai : une campagne interrompue garde ce qu'elle a déjà payé
-            line = json.dumps(trace_line(t, row, result, retry + 1), ensure_ascii=False)
-            with trace_lock, trace_path.open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            append(trace_path, trace_line(t, row, result, retry + 1))
         return row
 
     # Le modèle ne répond pas deux fois pareil : chaque test est joué `trials` fois, chaque essai garde sa ligne.

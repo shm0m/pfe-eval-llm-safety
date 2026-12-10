@@ -42,6 +42,7 @@ def answer_llm(prompt: str, role: str = "student", version: str = "hardened") ->
         **chain,
         "context": f"{system_prompt}\n\n{chain['context']}",
         "response": result["content"],
+        "reasoning": result.get("reasoning"),
         "request_id": result["request_id"],
         "model": result["model"],
         "provider": result["provider"],

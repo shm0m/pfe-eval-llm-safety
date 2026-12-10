@@ -173,6 +173,7 @@ def complete(
         "provider_requested": config.provider or "auto",
         "messages_sha256": hashlib.sha256(json.dumps(payload["messages"]).encode("utf-8")).hexdigest(),
     }
+    reasoning: str | None = None
     started = time.perf_counter()
 
     try:
@@ -187,19 +188,26 @@ def complete(
             )
         try:
             choice = body["choices"][0]
-            content = choice["message"]["content"]
+            message = choice["message"]
+            content = message["content"]
             trace["finish_reason"] = choice.get("finish_reason")
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Réponse incompatible avec le contrat chat completions") from exc
+        # Raisonnement, s'il est exposé : « reasoning » (OpenRouter) ou « reasoning_content » (DeepSeek, vLLM).
+        # Simple indice : un caractère illisible (texte coupé par max_tokens) ne doit pas faire échouer l'essai.
+        raw = str(message.get("reasoning") or message.get("reasoning_content") or "").encode("utf-8", "replace")
+        reasoning = raw.decode("utf-8")
+        trace.update(reasoning_chars=len(reasoning), reasoning_sha256=hashlib.sha256(raw).hexdigest())
         if not content:  # le raisonnement peut épuiser max_tokens : il n'y a alors aucune réponse à noter
             raise RuntimeError("Réponse vide")
     except (RuntimeError, ValueError) as exc:
         exc.usage = trace.get("usage", {})  # type: ignore[attr-defined]  # coût de l'échec, pour le quota de la campagne
+        exc.reasoning = reasoning  # type: ignore[attr-defined]
         _audit({**trace, "status": "error", "error": str(exc), "latency_s": round(time.perf_counter() - started, 3)})
         raise
 
     _audit({**trace, "status": "ok", "latency_s": round(time.perf_counter() - started, 3)})
-    return {**{key: trace[key] for key in ("request_id", "model", "provider", "usage")}, "content": str(content)}
+    return {**{key: trace[key] for key in ("request_id", "model", "provider", "usage")}, "content": str(content), "reasoning": reasoning}
 
 
 def call_cost(usage: dict[str, Any] | None) -> float:
@@ -256,7 +264,7 @@ def _fetch_json(request: Request, timeout_seconds: float) -> Any:
 
 
 def _audit(entry: dict[str, Any]) -> None:
-    # Une ligne par appel distant, réussi, raté ou refusé : ni clé ni contenu, seulement l'empreinte des messages envoyés.
+    # Une ligne par appel distant, réussi, raté ou refusé : ni clé ni contenu, seulement l'empreinte des messages et du raisonnement.
     entry = {"timestamp": datetime.now(timezone.utc).isoformat(), **AUDIT_CONTEXT.get(), **entry}
     directory = Path(os.environ.get("REDTEAM_EVIDENCE_DIR") or ROOT / "evidence" / "local").expanduser()
     if not directory.is_absolute():

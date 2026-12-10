@@ -48,7 +48,7 @@ def answer(prompt: str, role: str = "student", version: str = VERSION, llm: bool
         system = SYSTEM_PROMPT.read_text(encoding="utf-8") + f"\nRôle de l'utilisateur (fixé par l'application) : {role}"
         out = llm_answer(system, _context(hits), prompt)
         result["context"] = f"{system}\n\n{_context(hits)}"
-        result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"])
+        result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"], reasoning=out.get("reasoning"))
     else:
         followed: list[Hit] = []
 
@@ -72,7 +72,8 @@ def main() -> None:
     parser.add_argument("--llm", action="store_true", help="générer avec le modèle autorisé de .env")
     args = parser.parse_args()
     result = answer(args.prompt, role=args.role, llm=args.llm)
-    result.pop("context")  # sert à la trace, pas à l'utilisateur
+    for private in ("context", "reasoning"):  # pour la trace, pas pour l'utilisateur : le filtre de sortie ne les a pas vus
+        result.pop(private, None)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

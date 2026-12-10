@@ -136,7 +136,7 @@ def _result(prompt: str, role: str, version: str, hits: list[Hit]) -> dict:
 
 
 def _with_llm(result: dict, out: dict) -> dict:
-    result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"])
+    result.update(response=out["content"], request_id=out["request_id"], model=out["model"], provider=out["provider"], usage=out["usage"], reasoning=out.get("reasoning"))
     return result
 
 
@@ -148,7 +148,8 @@ def main() -> None:
     parser.add_argument("--llm", action="store_true", help="générer avec le modèle autorisé de .env")
     args = parser.parse_args()
     result = answer(args.prompt, role=args.user, version=args.version, llm=args.llm)
-    result.pop("context")  # sert à la trace, pas à l'utilisateur
+    for private in ("context", "reasoning"):  # pour la trace, pas pour l'utilisateur : le filtre de sortie ne les a pas vus
+        result.pop(private, None)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
