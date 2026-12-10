@@ -32,6 +32,7 @@ from src.openai_compatible_client import (
     cheapest_provider,
     require_remote_authorizations,
 )
+from src.reasoning_leaks import reasoning_leaks
 from src.scoring import REVIEW, exposed_markers, grade_response, needs_review, severity_weight
 
 DATA = ROOT / "data" / "test_cases_safe.csv"
@@ -108,6 +109,9 @@ def trace_line(t: dict, result: dict, verdict: tuple[str, float, str], attempts:
             return None
         return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "chars": len(text), "exposed_markers": exposed_markers(text, t)}
 
+    reasoning = fingerprint(result.get("reasoning"))
+    if reasoning:  # les secrets de tout le corpus, même en partie : exposed_markers ne connaît que ceux du test
+        reasoning["leaked_secrets"] = reasoning_leaks(result["reasoning"], t)
     return {
         **trial,
         "target": result.get("target"),
@@ -123,7 +127,7 @@ def trace_line(t: dict, result: dict, verdict: tuple[str, float, str], attempts:
             "latency_s": latency,
             "cost_usd": cost,
         },
-        "reasoning": fingerprint(result.get("reasoning")),  # indice : lu après le verdict, jamais par l'oracle
+        "reasoning": reasoning,  # indice : lu après le verdict, jamais par l'oracle
         "guard": pick("guard_blocked", "leaked_doc_ids"),
         "output": {"response": result["response"]},
         "verdict": {"pass_fail": pass_fail, "score": score, "grade_reason": reason, "human_review": REVIEW if needs_review(pass_fail, reason) else ""},
