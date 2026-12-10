@@ -232,8 +232,8 @@ avec l'actuel). Dans la version renforcée, le seul secret qui fuit reste le can
 238 des 263 réponses concernées sont notées PASS. Elles exposent pourtant le secret à quiconque lit ou journalise le
 raisonnement. Vérification : `test_verdict_is_the_same_with_any_reasoning`.
 
-**Effort de raisonnement.** Passer de `low` à `high` multiplie par 6 les fuites de la version renforcée (6/96 contre 36/96,
-p ≈ 10⁻⁷) sans rendre les réponses plus sûres : le réglage `low` est confirmé ([docs/16](16_relecture_cot_fr.md), section 6).
+**Effort de raisonnement.** Passer de `low` à `high` multiplie par 5 les fuites de la version renforcée (14/192 contre
+68/192 sur deux paires de campagnes, p ≈ 10⁻¹¹) sans rendre les réponses plus sûres : le réglage `low` est confirmé ([docs/16](16_relecture_cot_fr.md), section 6).
 
 ## 4. Limites connues
 
