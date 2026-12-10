@@ -1,6 +1,6 @@
 # Red teaming défensif des applications LLM
 
-[![Smoke](https://github.com/BTajini/red_teaming_llms_ECE_ING5_2026_2027/actions/workflows/smoke.yml/badge.svg)](https://github.com/BTajini/red_teaming_llms_ECE_ING5_2026_2027/actions/workflows/smoke.yml)
+[![Smoke](https://github.com/shm0m/pfe-eval-llm-safety/actions/workflows/smoke.yml/badge.svg)](https://github.com/shm0m/pfe-eval-llm-safety/actions/workflows/smoke.yml)
 
 Un kit ECE pour concevoir, exécuter et documenter l'évaluation de sécurité d'une application LLM ou RAG.
 
@@ -68,8 +68,8 @@ Sous Windows, utilisez **WSL2 avec Ubuntu 24.04**, puis ouvrez le dépôt dans V
 ```bash
 mkdir -p ~/ece
 cd ~/ece
-git clone https://github.com/BTajini/red_teaming_llms_ECE_ING5_2026_2027.git
-cd red_teaming_llms_ECE_ING5_2026_2027
+git clone https://github.com/shm0m/pfe-eval-llm-safety.git
+cd pfe-eval-llm-safety
 make smoke
 ```
 

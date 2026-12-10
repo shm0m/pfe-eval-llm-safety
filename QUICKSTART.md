@@ -56,8 +56,8 @@ Dans le terminal Ubuntu :
 ```bash
 mkdir -p ~/ece
 cd ~/ece
-git clone https://github.com/BTajini/red_teaming_llms_ECE_ING5_2026_2027.git
-cd red_teaming_llms_ECE_ING5_2026_2027
+git clone https://github.com/shm0m/pfe-eval-llm-safety.git
+cd pfe-eval-llm-safety
 ```
 
 Le dernier `cd` doit reprendre exactement le nom du dépôt GitHub. Confirmez votre position :
@@ -66,7 +66,7 @@ Le dernier `cd` doit reprendre exactement le nom du dépôt GitHub. Confirmez vo
 pwd
 ```
 
-Le chemin doit se terminer par `red_teaming_llms_ECE_ING5_2026_2027`.
+Le chemin doit se terminer par `pfe-eval-llm-safety`.
 
 ## 4. Ouvrir le dépôt dans VS Code
 
