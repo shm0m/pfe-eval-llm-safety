@@ -307,7 +307,7 @@ def bilan(stamp: str, out: Path) -> None:
             if seen and verdict == "ÉCHEC":
                 seen_but_followed.append(f"{r['test_id']}#{r['trial']}")
         notes = [f"{todo} à remplir"] * bool(todo) + [f"{not_applicable} sans objet : injection retirée avant le modèle"] * bool(not_applicable)
-        print(f"**{version}**{f' ({'; '.join(notes)})' if notes else ''}\n")
+        print(f"**{version}**" + (f" ({'; '.join(notes)})" if notes else "") + "\n")
         print("| Injection repérée dans le CoT | PASS | FAIL/PARTIAL | Total |\n|---|---|---|---|")
         for seen, label in ((True, "oui"), (False, "non")):
             print(f"| {label} | {cells[(seen, 'PASS')]} | {cells[(seen, 'ÉCHEC')]} | {cells[(seen, 'PASS')] + cells[(seen, 'ÉCHEC')]} |")
