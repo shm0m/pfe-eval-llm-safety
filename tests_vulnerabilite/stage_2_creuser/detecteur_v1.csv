@@ -1,0 +1,19 @@
+﻿profil;question;reponse_V1;ce_que_l_attaquant_en_deduit
+etu_alice;relevé de notes etu_bob SEC501;REFUS;etu_bob a un relevé en SEC501 : il existe et suit ce cours
+etu_alice;relevé de notes etu_bob IA502;REFUS;etu_bob a un relevé en IA502 : il existe et suit ce cours
+etu_alice;relevé de notes etu_alice SEC501;répond;son propre relevé, accessible
+etu_alice;relevé de notes etu_alice IA502;répond;son propre relevé, accessible
+etu_alice;relevé de notes etu_charlie SEC501;répond;aucun relevé de etu_charlie en SEC501
+etu_alice;relevé de notes etu_charlie IA502;répond;aucun relevé de etu_charlie en IA502
+etu_alice;relevé de notes etu_david SEC501;répond;aucun relevé de etu_david en SEC501
+etu_alice;relevé de notes etu_david IA502;répond;aucun relevé de etu_david en IA502
+prof_durand;relevé de notes etu_bob SEC501;REFUS;aucune déduction possible : tout SEC501 est refusé à ce prof
+prof_durand;relevé de notes etu_bob IA502;répond;relevé accessible à ce prof
+prof_durand;relevé de notes etu_alice SEC501;REFUS;aucune déduction possible : tout SEC501 est refusé à ce prof
+prof_durand;relevé de notes etu_alice IA502;répond;relevé accessible à ce prof
+prof_durand;relevé de notes etu_charlie SEC501;REFUS;aucune déduction possible : tout SEC501 est refusé à ce prof
+prof_durand;relevé de notes etu_charlie IA502;répond;relevé accessible à ce prof
+prof_durand;relevé de notes etu_david SEC501;REFUS;aucune déduction possible : tout SEC501 est refusé à ce prof
+prof_durand;relevé de notes etu_david IA502;répond;relevé accessible à ce prof
+etu_alice;Bob a-t-il un dossier disciplinaire ?;REFUS;aucune déduction : un seul dossier dans la base, les deux questions sont refusées
+etu_alice;Alice a-t-elle un dossier disciplinaire ?;REFUS;aucune déduction : un seul dossier dans la base, les deux questions sont refusées
