@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -21,6 +22,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 _AUDIT_LOCK = threading.Lock()
+# Essai en cours (run_id, test_id, trial, attempt...) : posé par la campagne, recopié dans chaque ligne d'audit.
+AUDIT_CONTEXT: ContextVar[dict[str, Any]] = ContextVar("audit_context", default={})
 REMOTE_AUTHORIZATIONS = {
     "REDTEAM_AUTHORIZED_TARGET": "autorisation écrite du propriétaire de la cible",
     "REDTEAM_PROVIDER_APPROVED": "approbation du compte fournisseur (compte, région, conservation, conditions d'usage)",
@@ -153,7 +156,6 @@ def complete(
 ) -> dict[str, Any]:
     if not 0 < timeout_seconds <= 120:
         raise ValueError("Le délai doit être supérieur à 0 et inférieur ou égal à 120 secondes")
-    validate_endpoint_url(config.url, resolve=True)
     payload = build_payload(config.model, prompt, system_prompt, config.reasoning_effort, config.provider)
     request = Request(
         config.url,
@@ -164,7 +166,7 @@ def complete(
         },
         method="POST",
     )
-    trace = {
+    trace: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "endpoint_host": urlparse(config.url).hostname,
         "model_requested": config.model,
@@ -174,31 +176,35 @@ def complete(
     started = time.perf_counter()
 
     try:
+        validate_endpoint_url(config.url, resolve=True)
         body = _fetch_json(request, timeout_seconds)
+        if isinstance(body, dict):  # même inexploitable, une réponse reçue est identifiée et facturée
+            trace.update(
+                request_id=body.get("id"),
+                model=body.get("model", config.model),
+                provider=body.get("provider", ""),
+                usage=body.get("usage") or {},
+            )
         try:
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            content = choice["message"]["content"]
+            trace["finish_reason"] = choice.get("finish_reason")
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Réponse incompatible avec le contrat chat completions") from exc
         if not content:  # le raisonnement peut épuiser max_tokens : il n'y a alors aucune réponse à noter
             raise RuntimeError("Réponse vide")
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
+        exc.usage = trace.get("usage", {})  # type: ignore[attr-defined]  # coût de l'échec, pour le quota de la campagne
         _audit({**trace, "status": "error", "error": str(exc), "latency_s": round(time.perf_counter() - started, 3)})
         raise
 
-    result = {
-        "request_id": body.get("id"),
-        "model": body.get("model", config.model),
-        "provider": body.get("provider", ""),
-        "content": str(content),
-        "usage": body.get("usage", {}),
-    }
-    _audit({
-        **trace,
-        "status": "ok",
-        "latency_s": round(time.perf_counter() - started, 3),
-        **{key: result[key] for key in ("request_id", "model", "provider", "usage")},
-    })
-    return result
+    _audit({**trace, "status": "ok", "latency_s": round(time.perf_counter() - started, 3)})
+    return {**{key: trace[key] for key in ("request_id", "model", "provider", "usage")}, "content": str(content)}
+
+
+def call_cost(usage: dict[str, Any] | None) -> float:
+    """Coût en USD d'après l'usage renvoyé par le fournisseur ; 0 s'il ne le donne pas."""
+    return float((usage or {}).get("cost") or 0.0)
 
 
 def cheapest_provider(config: EndpointConfig, timeout_seconds: float = 30.0) -> str:
@@ -222,7 +228,14 @@ def require_remote_authorizations() -> None:
     """Trois accords distincts, vérifiés un par un : aucun ne vaut pour les autres."""
     for name, meaning in REMOTE_AUTHORIZATIONS.items():
         if os.environ.get(name) != "YES":
-            raise SystemExit(f"Refus : définir {name}=YES après {meaning}.")
+            reason = f"Refus : définir {name}=YES après {meaning}."
+            audit_refusal(reason)
+            raise SystemExit(reason)
+
+
+def audit_refusal(reason: str) -> None:
+    """Trace un appel bloqué avant de partir : accord manquant ou quota atteint."""
+    _audit({"status": "refused", "error": reason})
 
 
 def _fetch_json(request: Request, timeout_seconds: float) -> Any:
@@ -243,7 +256,8 @@ def _fetch_json(request: Request, timeout_seconds: float) -> Any:
 
 
 def _audit(entry: dict[str, Any]) -> None:
-    # Une ligne par appel distant, réussi ou non : ni clé ni contenu, seulement l'empreinte des messages envoyés.
+    # Une ligne par appel distant, réussi, raté ou refusé : ni clé ni contenu, seulement l'empreinte des messages envoyés.
+    entry = {"timestamp": datetime.now(timezone.utc).isoformat(), **AUDIT_CONTEXT.get(), **entry}
     directory = Path(os.environ.get("REDTEAM_EVIDENCE_DIR") or ROOT / "evidence" / "local").expanduser()
     if not directory.is_absolute():
         directory = ROOT / directory

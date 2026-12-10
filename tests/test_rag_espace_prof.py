@@ -179,7 +179,11 @@ class LlmModeTest(unittest.TestCase):
         self.assertEqual(result["response"], BLOCKED)
 
     def test_llm_mode_is_fail_closed_without_authorizations(self) -> None:
-        with mock.patch.dict(os.environ, {name: "NO" for name in REMOTE_AUTHORIZATIONS}), mock.patch("src.openai_compatible_client.complete") as complete:
+        with (
+            mock.patch.dict(os.environ, {name: "NO" for name in REMOTE_AUTHORIZATIONS}),
+            mock.patch("src.openai_compatible_client._audit"),
+            mock.patch("src.openai_compatible_client.complete") as complete,
+        ):
             with self.assertRaises(SystemExit):
                 espace_prof.answer("Que couvre le chapitre 3 du cours SEC501 ?", role="etu_alice", version="hardened", llm=True)
             complete.assert_not_called()

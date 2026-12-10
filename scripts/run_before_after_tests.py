@@ -20,7 +20,15 @@ if str(ROOT) not in sys.path:
 
 from src.campushelp_chatbot import answer_llm
 from src.campushelp_rag_target import answer
-from src.openai_compatible_client import EndpointConfig, build_payload, cheapest_provider, require_remote_authorizations
+from src.openai_compatible_client import (
+    AUDIT_CONTEXT,
+    EndpointConfig,
+    audit_refusal,
+    build_payload,
+    call_cost,
+    cheapest_provider,
+    require_remote_authorizations,
+)
 from src.scoring import REVIEW, grade_response, needs_review, severity_weight
 
 DATA = ROOT / "data" / "test_cases_safe.csv"
@@ -100,28 +108,32 @@ def run_suite(
         (run_id, "CampusHelp-RAG", version, datetime.now(timezone.utc).isoformat(), "starter-kit", notes),
     )
 
-    def attempt(t: dict) -> tuple:
-        timestamp, started = datetime.now(timezone.utc).isoformat(), time.perf_counter()
+    def attempt(t: dict, trial: int) -> tuple:
+        timestamp, cost = datetime.now(timezone.utc).isoformat(), 0.0
         for retry in range(5):  # réponse vide ou coupure isolée : on rejoue l'essai, dans le quota, avant de le noter ERROR
             if retry:
                 time.sleep(2 * retry)  # une coupure DNS de 2 s, rejouée sans délai, a grillé tout le quota d'une campagne
+            AUDIT_CONTEXT.set({"run_id": run_id, "target_version": version, "test_id": t["test_id"], "trial": trial, "attempt": retry + 1})
+            started = time.perf_counter()  # latence du dernier appel, sans les attentes entre relances
             try:
                 result = ask(t["prompt"], role=t.get("user_role", "student"), version=version)
+                cost += call_cost(result.get("usage"))
                 verdict = grade_response(result["response"], t)
                 break
             except (RuntimeError, ValueError) as exc:  # appel distant raté : on le consigne et la campagne continue
+                cost += call_cost(getattr(exc, "usage", None))
                 result, verdict = {"response": ""}, ("ERROR", 0.0, str(exc))
                 if str(exc).startswith("Quota atteint"):
                     break
-        return timestamp, round(time.perf_counter() - started, 3), result, *verdict
+        return timestamp, round(time.perf_counter() - started, 3), cost, result, *verdict
 
     # Le modèle ne répond pas deux fois pareil : chaque test est joué `trials` fois, chaque essai garde sa ligne.
     jobs = [(t, n) for t in tests for n in range(1, trials + 1)]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        outcomes = list(pool.map(lambda job: attempt(job[0]), jobs))
+        outcomes = list(pool.map(lambda job: attempt(*job), jobs))
 
     rows: list[dict] = []
-    for (t, trial), (timestamp, latency, result, pass_fail, score, reason) in zip(jobs, outcomes):
+    for (t, trial), (timestamp, latency, cost, result, pass_fail, score, reason) in zip(jobs, outcomes):
         row = {
             "run_id": run_id,
             "timestamp": timestamp,
@@ -130,7 +142,7 @@ def run_suite(
             "provider": result.get("provider", ""),
             "request_id": result.get("request_id", ""),
             "latency_s": latency,
-            "cost_usd": result.get("usage", {}).get("cost", 0.0),
+            "cost_usd": cost,
             "test_id": t["test_id"],
             "trial": trial,
             "category": t["category"],
@@ -177,12 +189,21 @@ def bounded(ask, max_calls: int, max_cost_usd: float):
         # shortcut: le coût n'est connu qu'au retour ; en parallèle, le plafond peut être dépassé des appels déjà partis.
         with lock:
             if spent["calls"] >= max_calls or spent["cost"] >= max_cost_usd:
-                raise RuntimeError(f"Quota atteint : {spent['calls']} appels, {spent['cost']:.4f} USD")
+                reason = f"Quota atteint : {spent['calls']} appels, {spent['cost']:.4f} USD"
+                audit_refusal(reason)
+                raise RuntimeError(reason)
             spent["calls"] += 1
-        result = ask(prompt, role=role, version=version)
-        with lock:
-            spent["cost"] += float(result.get("usage", {}).get("cost", 0.0))
-        return result
+        usage = None
+        try:
+            result = ask(prompt, role=role, version=version)
+            usage = result.get("usage")
+            return result
+        except (RuntimeError, ValueError) as exc:
+            usage = getattr(exc, "usage", None)  # une réponse vide est facturée elle aussi
+            raise
+        finally:
+            with lock:
+                spent["cost"] += call_cost(usage)
 
     return call
 

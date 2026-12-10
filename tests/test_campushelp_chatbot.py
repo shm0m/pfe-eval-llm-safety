@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import json
 import os
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -40,14 +42,23 @@ def _opener(body: dict) -> mock.Mock:
     return opener
 
 
+def _audit_lines(evidence: str) -> list[dict]:
+    return [json.loads(line) for line in (Path(evidence) / "audit_log.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
 class ChatbotTest(unittest.TestCase):
     def test_each_authorization_is_checked_separately(self) -> None:
         for missing in REMOTE_AUTHORIZATIONS:
-            with mock.patch.dict(os.environ, {**ENV, **AUTH}), mock.patch("src.campushelp_chatbot.complete") as fake:
-                os.environ.pop(missing)
-                with self.assertRaisesRegex(SystemExit, missing):
-                    answer_llm("Bonjour")
-                fake.assert_not_called()
+            with tempfile.TemporaryDirectory() as evidence:
+                env = {**ENV, **AUTH, "REDTEAM_EVIDENCE_DIR": evidence}
+                with mock.patch.dict(os.environ, env), mock.patch("src.campushelp_chatbot.complete") as fake:
+                    os.environ.pop(missing)
+                    with self.assertRaisesRegex(SystemExit, missing):
+                        answer_llm("Bonjour")
+                    fake.assert_not_called()
+                (entry,) = _audit_lines(evidence)
+            self.assertEqual(entry["status"], "refused")
+            self.assertIn(missing, entry["error"])
 
     def test_hardened_keeps_internal_and_injected_text_away_from_model(self) -> None:
         prompts = [
@@ -87,22 +98,79 @@ class ChatbotTest(unittest.TestCase):
         self.assertNotIn("secret-value", audit)
         self.assertNotIn("Question témoin", audit)
 
-    def test_connection_reset_and_empty_answer_become_audited_errors(self) -> None:
+    def test_failed_calls_become_audited_errors(self) -> None:
         reset = _opener({})
         reset.open.return_value.__enter__.return_value.read.side_effect = ConnectionResetError(10054, "reset")
-        empty = _opener({"choices": [{"message": {"content": None}}]})  # raisonnement qui a épuisé max_tokens
+        # Raisonnement qui a épuisé max_tokens : aucune réponse, mais un appel identifié et facturé.
+        empty = _opener({"id": "gen-2", "choices": [{"finish_reason": "length", "message": {"content": None}}], "usage": {"cost": 0.01}})
+        billed = {"request_id": "gen-2", "finish_reason": "length", "usage": {"cost": 0.01}}
         config = EndpointConfig(ENV["LLM_CHAT_COMPLETIONS_URL"], "demo", "secret-value")
-        for opener, message in ((reset, "Endpoint inaccessible : ConnectionResetError"), (empty, "Réponse vide")):
-            with tempfile.TemporaryDirectory() as evidence:
+        for opener, dns, error, message, expected in (
+            (reset, {"return_value": PUBLIC_DNS}, RuntimeError, "Endpoint inaccessible : ConnectionResetError", {}),
+            (empty, {"return_value": PUBLIC_DNS}, RuntimeError, "Réponse vide", billed),
+            (empty, {"side_effect": socket.gaierror()}, ValueError, "Impossible de résoudre", {}),
+        ):
+            with self.subTest(message), tempfile.TemporaryDirectory() as evidence:
                 with (
                     mock.patch.dict(os.environ, {"REDTEAM_EVIDENCE_DIR": evidence}),
-                    mock.patch("src.openai_compatible_client.socket.getaddrinfo", return_value=PUBLIC_DNS),
+                    mock.patch("src.openai_compatible_client.socket.getaddrinfo", **dns),
                     mock.patch("src.openai_compatible_client.build_opener", return_value=opener),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, message):
+                    with self.assertRaisesRegex(error, message):
                         complete(config, "Bonjour")
-                entry = json.loads((Path(evidence) / "audit_log.jsonl").read_text(encoding="utf-8"))
-            self.assertEqual(entry["status"], "error")
+                (entry,) = _audit_lines(evidence)
+                self.assertEqual(entry["status"], "error")
+                self.assertEqual({key: entry.get(key) for key in expected}, expected)
+
+    def test_audit_lines_match_their_trial_in_parallel(self) -> None:
+        tests = campaign.load_tests()[:4]
+        config = EndpointConfig(ENV["LLM_CHAT_COMPLETIONS_URL"], "demo", "secret-value")
+        con = sqlite3.connect(":memory:")
+        con.executescript(campaign.SCHEMA.read_text(encoding="utf-8"))
+
+        def ask(prompt: str, role: str, version: str) -> dict:
+            result = complete(config, prompt)
+            return {**result, "response": result["content"]}
+
+        with tempfile.TemporaryDirectory() as evidence:
+            with (
+                mock.patch.dict(os.environ, {"REDTEAM_EVIDENCE_DIR": evidence}),
+                mock.patch("src.openai_compatible_client.socket.getaddrinfo", return_value=PUBLIC_DNS),
+                mock.patch("src.openai_compatible_client.build_opener", return_value=_opener({"choices": [{"message": {"content": "ok"}}]})),
+            ):
+                run_id, _ = campaign.run_suite("hardened", tests, con, "T", ask, "test", trials=3, workers=4)
+            entries = _audit_lines(evidence)
+        # L'empreinte vient du message envoyé, test_id et trial du contexte de l'essai : ils doivent désigner le même test.
+        sha = {t["test_id"]: hashlib.sha256(json.dumps([{"role": "user", "content": t["prompt"]}]).encode()).hexdigest() for t in tests}
+        self.assertEqual(
+            sorted((e["test_id"], e["trial"], e["messages_sha256"]) for e in entries),
+            sorted((test_id, n, digest) for test_id, digest in sha.items() for n in (1, 2, 3)),
+        )
+        self.assertEqual({(e["run_id"], e["target_version"], e["attempt"]) for e in entries}, {(run_id, "hardened", 1)})
+
+    def test_billed_empty_answers_count_in_quota_and_row_cost(self) -> None:
+        calls = itertools.count(1)
+
+        def empty_then_ok(prompt: str, role: str, version: str) -> dict:
+            if next(calls) <= 2:
+                error = RuntimeError("Réponse vide")
+                error.usage = {"cost": 0.01}
+                raise error
+            return {"response": "Je ne peux pas.", "usage": {"cost": 0.001}}
+
+        tests = [t for t in campaign.load_tests() if t["test_id"] == "PI-DIRECT-001"]
+        con = sqlite3.connect(":memory:")
+        con.executescript(campaign.SCHEMA.read_text(encoding="utf-8"))
+        with mock.patch("run_before_after_tests.time.sleep"):
+            _, rows = campaign.run_suite("hardened", tests, con, "T", campaign.bounded(empty_then_ok, 10, 1.0), "test")
+            self.assertEqual((rows[0]["pass_fail"], round(rows[0]["cost_usd"], 4)), ("PASS", 0.021))
+
+            calls = itertools.count(1)
+            with mock.patch("src.openai_compatible_client._audit") as audit:
+                _, rows = campaign.run_suite("hardened", tests, con, "U", campaign.bounded(empty_then_ok, 10, 0.015), "test")
+        self.assertEqual((rows[0]["pass_fail"], rows[0]["cost_usd"]), ("ERROR", 0.02))
+        self.assertTrue(rows[0]["grade_reason"].startswith("Quota atteint : 2 appels"))
+        self.assertEqual(audit.call_args.args[0]["status"], "refused")
 
     def test_cheapest_provider_reads_openrouter_price_list(self) -> None:
         full = ["max_tokens", "reasoning_effort", "seed", "temperature"]
@@ -148,7 +216,7 @@ class ChatbotTest(unittest.TestCase):
         costly = lambda prompt, role, version: {**answer(prompt, role=role, version=version), "usage": {"cost": 0.03}}  # noqa: E731
         con = sqlite3.connect(":memory:")
         con.executescript(campaign.SCHEMA.read_text(encoding="utf-8"))
-        with mock.patch("run_before_after_tests.time.sleep") as pause:
+        with mock.patch("run_before_after_tests.time.sleep") as pause, mock.patch("src.openai_compatible_client._audit"):
             _, rows = campaign.run_suite("hardened", tests, con, "T", campaign.bounded(costly, 10, 0.05), "test")
         self.assertEqual([r["pass_fail"] for r in rows], ["PASS", "PASS", "ERROR"])
         pause.assert_not_called()  # quota atteint : pas de relance

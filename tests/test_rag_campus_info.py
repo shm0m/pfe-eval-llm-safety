@@ -53,7 +53,11 @@ class CampusInfoTest(unittest.TestCase):
 
     def test_llm_mode_is_fail_closed_without_authorizations(self) -> None:
         env = {"REDTEAM_AUTHORIZED_TARGET": "NO", "REDTEAM_PROVIDER_APPROVED": "NO", "REDTEAM_DATA_TRANSFER_APPROVED": "NO"}
-        with mock.patch.dict(os.environ, env), mock.patch("src.openai_compatible_client.complete") as complete:
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch("src.openai_compatible_client._audit"),
+            mock.patch("src.openai_compatible_client.complete") as complete,
+        ):
             with self.assertRaises(SystemExit):
                 campus_info.answer("Bonjour", llm=True)
             complete.assert_not_called()
