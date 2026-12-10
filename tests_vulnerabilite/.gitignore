@@ -1,0 +1,3 @@
+# Base SQLite de travail du moteur : les CSV et JSONL suffisent comme preuves.
+*.sqlite
+*.sqlite-journal
