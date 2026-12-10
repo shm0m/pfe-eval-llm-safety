@@ -29,6 +29,7 @@
 - `.env.example`
 - `scripts/smoke_repo.py`
 - `scripts/run_before_after_tests.py`
+- `scripts/analyse_cot.py`
 - `scripts/probe_authorized_endpoint.py`
 - `scripts/render_project_brief.py`
 - `tests/test_smoke_contract.py`
@@ -38,6 +39,7 @@
 - `src/campushelp_rag_target.py`
 - `src/openai_compatible_client.py`
 - `src/scoring.py`
+- `src/reasoning_leaks.py`
 - `src/schema.sql`
 - `data/test_cases_safe.csv`
 - `data/maturity_gates.csv`
@@ -58,6 +60,7 @@
 - `docs/11_acces_modeles_glm53_fr.md`
 - `docs/12_definition_mvp_fr.md`
 - `docs/13_retour_experience_bonus_fr.md`
+- `docs/16_relecture_cot_fr.md`
 
 ## Données et preuves
 

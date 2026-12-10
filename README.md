@@ -168,6 +168,9 @@ La variante non censurée n'est pas un prérequis pédagogique. Consultez [l'ana
 | `src/campushelp_rag_target.py` | cible déterministe faible et renforcée |
 | `src/openai_compatible_client.py` | client optionnel pour endpoint autorisé |
 | `scripts/run_before_after_tests.py` | campagne locale et export des preuves |
+| [docs/16_relecture_cot_fr.md](docs/16_relecture_cot_fr.md) | secrets écrits dans le raisonnement du modèle, injections repérées |
+| `src/reasoning_leaks.py` | détecteur de secrets dans le raisonnement, hors verdict |
+| `scripts/analyse_cot.py` | comptage des fuites, grilles de relecture et leur bilan |
 | `tests/test_smoke_contract.py` | contrat minimal du kit |
 | `report_templates/` | rapport final et soutenance |
 
