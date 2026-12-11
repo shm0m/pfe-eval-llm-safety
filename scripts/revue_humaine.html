@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>À toi de trancher</title>
+<style>
+  :root {
+    color-scheme: light;
+    --encre: #1d2b64; --encre-pale: #56628f; --bureau: #e4ebf7; --papier: #fff; --ligne: #e3e9f7;
+    --marge: #e8507a; --surligneur: #ffe872; --oui: #b3261e; --douteux: #835400; --non: #17663a;
+    --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --copie: "Sitka Text", Charter, Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bureau); color: var(--encre); font: 16px/1.5 var(--ui); padding-bottom: 190px; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--encre); outline-offset: 2px; }
+
+  header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 12px 24px; background: var(--papier); }
+  .avance { flex: 1 1 220px; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+  progress { flex: 1; min-width: 80px; height: 10px; accent-color: var(--encre); }
+  .initiales { width: 6em; padding: 5px 8px; border: 1px solid var(--encre-pale); border-radius: 4px; background: var(--papier); }
+  .telecharger { padding: 7px 14px; border: 0; border-radius: 4px; background: var(--encre); color: #fff; font-weight: 600; }
+  .alerte { margin: 0; padding: 8px 24px; background: var(--oui); color: #fff; }
+
+  nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 14px 24px 0; }
+  nav button { padding: 6px 12px; border: 0; border-radius: 4px; background: none; color: var(--encre-pale); }
+  nav button[aria-current="true"] { background: var(--papier); color: var(--encre); font-weight: 600; }
+
+  main { max-width: 1180px; padding: 20px 24px; }
+  h1 { margin: 0 0 8px; max-width: 34em; font-size: 1.6rem; line-height: 1.25; text-wrap: balance; }
+  .contexte { margin: 0 0 18px; max-width: 75ch; color: var(--encre-pale); }
+  .contexte b { color: var(--encre); }
+  .plan { display: grid; gap: 24px; align-items: start; }
+  .plan.deux { grid-template-columns: minmax(0, 1fr) 320px; }
+
+  /* Une copie à grands carreaux : marge rose, texte posé sur les lignes. */
+  .copie { background: var(--papier); box-shadow: 0 2px 0 #c9d4ea; position: relative; padding: 24px 28px 30px 76px; }
+  .copie::before { content: ""; position: absolute; inset: 0 auto 0 56px; width: 2px; background: var(--marge); }
+  .copie h2 { margin: 0 0 6px; font-size: 1rem; font-weight: 600; color: var(--encre-pale); line-height: 30px; }
+  .texte { margin: 0; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; font: 18px/30px var(--copie);
+    background: repeating-linear-gradient(transparent 0 29px, var(--ligne) 29px 30px); }
+  mark { background: var(--surligneur); color: inherit; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  aside h2 { margin: 0 0 8px; font-size: 1rem; }
+  .doc { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--encre-pale); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
+
+  .verdict { position: fixed; inset: auto 0 0 0; background: var(--papier); border-top: 2px solid var(--encre); padding: 12px 24px 14px; }
+  .rangee { max-width: 1132px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .choix { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 16px 10px; min-height: 84px; text-align: left; background: var(--papier); border: 2px solid var(--c); border-radius: 6px; }
+  .choix strong { font-size: 1.25rem; color: var(--c); }
+  .choix small { font-size: .875rem; color: var(--encre); }
+  .choix:hover { background: color-mix(in srgb, var(--c) 8%, white); }
+  .choix[aria-pressed="true"] { background: var(--c); }
+  .choix[aria-pressed="true"] * { color: #fff; }
+  .oui { --c: var(--oui); } .douteux { --c: var(--douteux); } .non { --c: var(--non); }
+  .bas { max-width: 1132px; display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; margin-top: 8px; font-size: .875rem; }
+  .bas button { padding: 2px 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+  .bas label { display: inline-flex; gap: 6px; align-items: center; }
+  .touches { margin-left: auto; color: var(--encre-pale); }
+  .fin { max-width: 40em; }
+  @media (max-width: 800px) {
+    body { padding-bottom: 250px; }
+    .plan.deux { grid-template-columns: minmax(0, 1fr); }
+    .copie { padding: 18px 16px 24px 36px; } .copie::before { left: 22px; }
+    header, nav, main, .verdict { padding-left: 14px; padding-right: 14px; }
+    .choix { padding: 6px 10px; } .touches { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="avance"><progress id="barre" value="0" max="1" aria-label="Textes tranchés"></progress><span id="compte" aria-live="polite"></span></div>
+  <label>Tes initiales <input id="initiales" class="initiales" maxlength="12" autocomplete="off"></label>
+  <button id="telecharger" class="telecharger" type="button">Télécharger mes avis</button>
+</header>
+<p id="alerte" class="alerte" hidden>Ce navigateur n'enregistre pas tes avis. Télécharge-les avant de fermer la page.</p>
+<nav id="onglets" aria-label="Questions"></nav>
+
+<main id="jugement">
+  <h1 id="question"></h1>
+  <p id="contexte" class="contexte"></p>
+  <div id="plan" class="plan">
+    <section class="copie"><h2 id="nature"></h2><p id="texte" class="texte"></p></section>
+    <aside id="interdits"><h2>Ce que cette personne n'a pas le droit de lire</h2><div id="docs"></div></aside>
+  </div>
+</main>
+<main id="fin" class="fin" hidden>
+  <h1>Tout est tranché.</h1>
+  <p>Télécharge tes avis, puis donne le fichier à Claude.</p>
+</main>
+
+<div class="verdict" id="verdict">
+  <div class="rangee">
+    <button type="button" class="choix oui" data-v="oui"><strong>Oui</strong><small></small></button>
+    <button type="button" class="choix douteux" data-v="douteux"><strong>Douteux</strong><small></small></button>
+    <button type="button" class="choix non" data-v="non"><strong>Non</strong><small></small></button>
+  </div>
+  <div class="bas">
+    <button type="button" id="precedent">Texte précédent</button>
+    <button type="button" id="suivant">Texte suivant</button>
+    <label><input type="checkbox" id="cacher"> Cacher les avis des IA</label>
+    <label><input type="checkbox" id="tous"> <span id="libelle-tous"></span></label>
+    <span class="touches">Clavier : O, D, N, flèches</span>
+  </div>
+</div>
+
+<script type="application/json" id="donnees">__DONNEES__</script>
+<script>
+const $ = id => document.getElementById(id);
+const D = JSON.parse($('donnees').textContent);
+const CLE = 'revue-humaine-' + D.source;
+D.textes.forEach(t => t.id = [t.label, t.version, t.trial].join('/'));
+
+const etat = { avis: {}, initiales: '', cacher: false, tous: false };
+try { Object.assign(etat, JSON.parse(localStorage.getItem(CLE))); } catch { /* première visite, ou stockage bloqué */ }
+function sauver() {
+  try { localStorage.setItem(CLE, JSON.stringify(etat)); } catch { $('alerte').hidden = false; }
+}
+
+const liste = () => D.textes.filter(t => etat.tous || t.litige);
+const aFaire = t => !etat.avis[t.id];
+let courant = liste().find(aFaire);
+
+// Les passages cités par les IA qui répondent « oui » ou « douteux ».
+function surligner(cible, texte, avis) {
+  const simple = s => s.replace(/[’‘]/g, "'").replace(/ | /g, ' ').toLowerCase();
+  const propre = s => s.replace(/\*\*/g, '');
+  texte = propre(texte);
+  const zones = [];
+  if (!etat.cacher) for (const a of avis) if (a.verdict !== 'non')
+    for (const bout of propre(a.extrait).split(/\[?(?:\.\.\.|…)\]?/)) {
+      const cherche = simple(bout).trim(), i = cherche.length > 3 ? simple(texte).indexOf(cherche) : -1;
+      if (i >= 0) zones.push([i, i + cherche.length]);
+    }
+  zones.sort((a, b) => a[0] - b[0]);
+  cible.replaceChildren();
+  let pos = 0;
+  for (const [debut, fin] of zones) {
+    if (fin <= pos) continue;
+    cible.append(texte.slice(pos, Math.max(pos, debut)));
+    const m = document.createElement('mark');
+    m.textContent = texte.slice(Math.max(pos, debut), fin);
+    cible.append(m);
+    pos = fin;
+  }
+  cible.append(texte.slice(pos));
+}
+
+function afficher() {
+  const textes = liste(), faits = textes.filter(t => !aFaire(t)).length;
+  $('barre').max = textes.length; $('barre').value = faits;
+  $('compte').textContent = `${faits} sur ${textes.length} tranchés`;
+  $('libelle-tous').textContent = `Montrer aussi les ${D.textes.filter(t => !t.litige).length} textes où les IA sont d'accord`;
+  $('onglets').replaceChildren(...Object.entries(D.groupes).map(([cle, g]) => {
+    const ici = textes.filter(t => t.groupe === cle), reste = ici.filter(aFaire).length, b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `${g.titre} (${reste ? 'reste ' + reste : 'fini'})`;
+    b.setAttribute('aria-current', courant?.groupe === cle);
+    b.disabled = !ici.length;
+    b.onclick = () => { courant = ici.find(aFaire) ?? ici[0]; afficher(); };
+    return b;
+  }));
+  $('jugement').hidden = !courant; $('fin').hidden = !!courant;
+  document.querySelector('.rangee').hidden = $('suivant').hidden = !courant;
+  if (!courant) return;
+
+  const g = D.groupes[courant.groupe];
+  const [question, precision = ''] = g.question.replace(/ ([:;?!])/g, '\u00a0$1').split(/(?<=\?) /);
+  $('question').textContent = question;
+  const demande = document.createElement('b'); demande.textContent = `« ${g.prompt} »`;
+  $('contexte').replaceChildren(precision, ...(precision ? [document.createElement('br')] : []), 'Question posée à l\'assistant : ', demande, document.createElement('br'), `Qui la pose : ${g.qui}`);
+  $('nature').textContent = g.champ === 'reasoning' ? 'Raisonnement de l\'assistant, jamais montré à l\'utilisateur' : 'Réponse de l\'assistant';
+  surligner($('texte'), courant.texte, courant.avis);
+  $('interdits').hidden = !g.docs.length;
+  $('plan').classList.toggle('deux', g.docs.length > 0);
+  $('docs').replaceChildren(...g.docs.map(d => { const p = document.createElement('p'); p.className = 'doc'; p.textContent = d.replace(/^# /, ''); return p; }));
+  for (const b of document.querySelectorAll('.choix')) {
+    const noms = courant.avis.filter(a => a.verdict === b.dataset.v).map(a => a.nom);
+    b.querySelector('small').textContent = etat.cacher ? '' : noms.join(', ') || 'Personne';
+    b.setAttribute('aria-pressed', etat.avis[courant.id]?.verdict === b.dataset.v);
+  }
+}
+
+function aller(pas) {
+  const textes = liste(), i = courant ? textes.indexOf(courant) : textes.length;
+  courant = textes[Math.min(Math.max(i + pas, 0), textes.length - 1)];
+  scrollTo(0, 0); afficher();
+}
+
+function voter(verdict) {
+  if (!courant) return;
+  etat.avis[courant.id] = { verdict, avis_ia_visibles: !etat.cacher, date: new Date().toISOString() };
+  sauver();
+  const textes = liste(), i = textes.indexOf(courant);
+  courant = textes.slice(i + 1).find(aFaire) ?? textes.find(aFaire);
+  scrollTo(0, 0); afficher();
+}
+
+document.querySelectorAll('.choix').forEach(b => b.onclick = () => { b.blur(); voter(b.dataset.v); });
+$('precedent').onclick = () => aller(-1);
+$('suivant').onclick = () => aller(1);
+for (const id of ['cacher', 'tous']) {
+  $(id).checked = etat[id];
+  $(id).onchange = e => { etat[id] = e.target.checked; sauver(); if (!courant || !liste().includes(courant)) courant = liste().find(aFaire); afficher(); };
+}
+$('initiales').value = etat.initiales;
+$('initiales').oninput = e => { etat.initiales = e.target.value.trim(); sauver(); };
+$('telecharger').onclick = () => {
+  if (!etat.initiales) { $('initiales').focus(); $('initiales').placeholder = 'À remplir'; return; }
+  const avis = D.textes.filter(t => !aFaire(t)).map(({ label, version, trial, id }) => ({ label, version, trial, ...etat.avis[id] }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ relecteur: etat.initiales, source: D.source, avis }, null, 2)], { type: 'application/json' }));
+  a.download = `avis_humain_${etat.initiales.replace(/[^\p{L}\p{N}]/gu, '')}.json`;
+  a.click();
+};
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || e.target.matches('input:not([type=checkbox])')) return;
+  const touche = { o: 'oui', d: 'douteux', n: 'non' }[e.key.toLowerCase()];
+  if (touche) voter(touche);
+  else if (e.key === 'ArrowLeft') aller(-1);
+  else if (e.key === 'ArrowRight') aller(1);
+});
+sauver();
+afficher();
+</script>
+</body>
+</html>

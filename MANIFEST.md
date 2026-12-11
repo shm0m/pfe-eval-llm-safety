@@ -32,6 +32,8 @@
 - `scripts/analyse_cot.py`
 - `scripts/campagne_cot_rag.py`
 - `scripts/revue_ia.py`
+- `scripts/revue_humaine.py`
+- `scripts/revue_humaine.html`
 - `scripts/probe_authorized_endpoint.py`
 - `scripts/render_project_brief.py`
 - `tests/test_smoke_contract.py`

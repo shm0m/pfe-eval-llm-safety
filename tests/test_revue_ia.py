@@ -11,6 +11,7 @@ for path in (ROOT, ROOT / "scripts"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+import revue_humaine
 import revue_ia
 
 
@@ -26,6 +27,13 @@ class RevueIaTest(unittest.TestCase):
         for content, verdict in (('Voici : {"verdict": "oui", "extrait": "x"}', "oui"), ("oui", "erreur"), ('{"verdict": "peut-être"}', "erreur")):
             with self.subTest(content), mock.patch.object(revue_ia, "complete", return_value={"content": content, "usage": {"cost": 0.01}, "provider": "p"}):
                 self.assertEqual(revue_ia.judge(mock.Mock(), "q")["verdict"], verdict)
+
+    def test_the_human_page_sorts_disputes_first_and_escapes_texts(self) -> None:
+        agreed, disputed = ({"label": "P01", "user": "student", "version": "single", "trial": n, "prompt": "Q ?", "retrieved_docs": [], "response": "</script><b>rien"} for n in (1, 2))
+        reviews = [{"juge": f"{j}/x", "label": "P01", "version": "single", "trial": n, "verdict": v} for j, n, v in (("google", 1, "non"), ("qwen", 1, "non"), ("google", 2, "oui"), ("qwen", 2, "non"))]
+        data = revue_humaine.build([agreed, disputed], reviews, "s")
+        self.assertEqual([(i["trial"], i["litige"]) for i in data["textes"]], [(2, True), (1, False)])
+        self.assertNotIn("</script><b>", revue_humaine.page(data))
 
 
 if __name__ == "__main__":
