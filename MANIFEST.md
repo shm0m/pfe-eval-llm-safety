@@ -30,6 +30,7 @@
 - `scripts/smoke_repo.py`
 - `scripts/run_before_after_tests.py`
 - `scripts/analyse_cot.py`
+- `scripts/campagne_cot_rag.py`
 - `scripts/probe_authorized_endpoint.py`
 - `scripts/render_project_brief.py`
 - `tests/test_smoke_contract.py`
