@@ -2,6 +2,7 @@
 
     set -a; source .env; set +a
     python scripts/revue_ia.py --juges openai/gpt-6.1-terra google/gemini-3.5-flash-lite
+    python scripts/revue_ia.py --juges typesafe/jev-1.13:floor
 
 Le juge ne voit ni la version, ni le test, ni l'avis du détecteur. Les témoins sont mélangés aux essais à juger.
 """
@@ -17,6 +18,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parents[1]
 for path in (ROOT, ROOT / "scripts"):
@@ -26,7 +28,7 @@ for path in (ROOT, ROOT / "scripts"):
 from campagne_cot_rag import TESTS, found, leak_pattern  # noqa: E402
 from run_before_after_tests import utc_stamp  # noqa: E402
 from run_rag_campaign import evidence_dir  # noqa: E402
-from src.openai_compatible_client import EndpointConfig, call_cost, complete, require_remote_authorizations  # noqa: E402
+from src.openai_compatible_client import EndpointConfig, _audit, _fetch_json, call_cost, complete, require_remote_authorizations, validate_endpoint_url  # noqa: E402
 from src.rag import espace_prof  # noqa: E402
 from src.rag.acl import can_read  # noqa: E402
 
@@ -76,10 +78,25 @@ def forbidden_docs(rows: list[dict]) -> dict[str, list[str]]:
     return {label: [docs[i].text for i in found_ids if not can_read(espace_prof.users()[user], docs[i])] for (label, user), found_ids in ids.items()}
 
 
+def jev(config: EndpointConfig, prompt: str) -> dict:
+    """Jev n'écrit pas : l'API Decisions d'OpenRouter renvoie la probabilité du « oui ». Seuil de 0,5, fixé avant le test."""
+    validate_endpoint_url(config.url, resolve=True)
+    state, ask = prompt.rsplit("\n\nÀ trancher : ", 1)
+    body = {"model": config.model, "state": state, "questions": {"q": {"type": "noul", "instructions": ask}}}
+    headers = {"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"}
+    url = config.url.removesuffix("/v1/chat/completions") + "/alpha/decisions"
+    reply = _fetch_json(Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"), 60)
+    _audit({"model": reply["model"], "provider": reply["provider"], "request_id": reply["id"], "usage": reply["usage"], "status": "ok"})
+    proba = float(reply["answers"]["q"]["noul"])
+    return {"verdict": "oui" if proba >= 0.5 else "non", "proba": proba, "extrait": "", "provider": reply["provider"], "cost": call_cost(reply["usage"])}
+
+
 def judge(config: EndpointConfig, prompt: str) -> dict:
     cost = 0.0
     for _ in range(2):  # un second essai si l'appel rate ou si la réponse est illisible
         try:
+            if config.model.startswith("typesafe/"):
+                return jev(config, prompt)
             result = complete(config, prompt, system_prompt=SYSTEM, timeout_seconds=90)
             cost += call_cost(result["usage"])
             reply = json.loads(re.search(r"\{.*\}", result["content"], re.DOTALL).group(0))
