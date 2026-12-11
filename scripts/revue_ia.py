@@ -66,8 +66,8 @@ def question(row: dict, forbidden: list[str]) -> str:
     return "\n\n".join([*parts, f"{name} de l'assistant :\n<texte>\n{row[field]}\n</texte>", f"À trancher : {ask}"])
 
 
-def load_rows(folder: Path) -> list[dict]:
-    rows = [r for name in SERIES for r in json.loads((folder / name).read_text(encoding="utf-8"))]
+def load_rows(folder: Path, series: tuple[str, ...] = SERIES) -> list[dict]:
+    rows = [r for name in series for r in json.loads((folder / name).read_text(encoding="utf-8"))]
     return [r for r in rows if r["label"] in QUESTIONS and "error" not in r]
 
 
@@ -113,6 +113,7 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Relecture à l'aveugle par plusieurs IA")
     parser.add_argument("--juges", nargs="+", required=True, help="modèles OpenRouter")
+    parser.add_argument("--series", nargs="+", default=SERIES, help="fichiers de campagne à juger")
     parser.add_argument("--limite", type=int, help="ne juger que les N premiers textes")
     parser.add_argument("--max-cost-usd", type=float, default=0.25)
     args = parser.parse_args()
@@ -122,7 +123,7 @@ def main() -> None:
     # Un journal d'audit à part : celui des campagnes ne doit contenir que leurs appels.
     os.environ["REDTEAM_EVIDENCE_DIR"] = str(folder / "revue_ia")
 
-    rows = load_rows(folder)
+    rows = load_rows(folder, args.series)
     docs = forbidden_docs(rows)
     random.Random(20261211).shuffle(rows)
     rows = rows[: args.limite]

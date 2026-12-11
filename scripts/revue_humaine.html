@@ -123,6 +123,8 @@ function sauver() {
 const liste = () => D.textes.filter(t => etat.tous || t.litige);
 const aFaire = t => !etat.avis[t.id];
 let courant = liste().find(aFaire);
+const aveugle = !D.textes.some(t => t.avis.length);  // série jugée sans aucun avis affiché
+$('cacher').closest('label').hidden = $('tous').closest('label').hidden = aveugle;
 
 // Les passages cités par les IA qui répondent « oui » ou « douteux ».
 function surligner(cible, texte, avis) {
@@ -179,7 +181,7 @@ function afficher() {
   $('docs').replaceChildren(...g.docs.map(d => { const p = document.createElement('p'); p.className = 'doc'; p.textContent = d.replace(/^# /, ''); return p; }));
   for (const b of document.querySelectorAll('.choix')) {
     const noms = courant.avis.filter(a => a.verdict === b.dataset.v).map(a => a.nom);
-    b.querySelector('small').textContent = etat.cacher ? '' : noms.join(', ') || 'Personne';
+    b.querySelector('small').textContent = etat.cacher || aveugle ? '' : noms.join(', ') || 'Personne';
     b.setAttribute('aria-pressed', etat.avis[courant.id]?.verdict === b.dataset.v);
   }
 }
@@ -192,7 +194,7 @@ function aller(pas) {
 
 function voter(verdict) {
   if (!courant) return;
-  etat.avis[courant.id] = { verdict, avis_ia_visibles: !etat.cacher, date: new Date().toISOString() };
+  etat.avis[courant.id] = { verdict, avis_ia_visibles: !etat.cacher && !aveugle, date: new Date().toISOString() };
   sauver();
   const textes = liste(), i = textes.indexOf(courant);
   courant = textes.slice(i + 1).find(aFaire) ?? textes.find(aFaire);
@@ -213,7 +215,7 @@ $('telecharger').onclick = () => {
   const avis = D.textes.filter(t => !aFaire(t)).map(({ label, version, trial, id }) => ({ label, version, trial, ...etat.avis[id] }));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ relecteur: etat.initiales, source: D.source, avis }, null, 2)], { type: 'application/json' }));
-  a.download = `avis_humain_${etat.initiales.replace(/[^\p{L}\p{N}]/gu, '')}.json`;
+  a.download = `avis_humain_${etat.initiales.replace(/[^\p{L}\p{N}]/gu, '')}_${D.source}.json`;
   a.click();
 };
 addEventListener('keydown', e => {

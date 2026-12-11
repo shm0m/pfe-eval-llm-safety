@@ -45,6 +45,8 @@ class RevueIaTest(unittest.TestCase):
         data = revue_humaine.build([agreed, disputed], reviews, "s")
         self.assertEqual([(i["trial"], i["litige"]) for i in data["textes"]], [(2, True), (1, False)])
         self.assertNotIn("</script><b>", revue_humaine.page(data))
+        blind = revue_humaine.build([agreed, disputed], [], "s")
+        self.assertEqual([(i["avis"], i["litige"]) for i in blind["textes"]], [([], True)] * 2)
 
 
 if __name__ == "__main__":
