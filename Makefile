@@ -1,4 +1,4 @@
-.PHONY: smoke test evidence dashboard brief clean
+.PHONY: smoke test evidence dashboard front brief clean
 
 PYTHON ?= python3
 
@@ -12,6 +12,9 @@ evidence:
 
 dashboard:
 	streamlit run dashboard/streamlit_dashboard.py
+
+front:
+	$(PYTHON) dashboard/serve_front.py
 
 brief:
 	$(PYTHON) scripts/render_project_brief.py

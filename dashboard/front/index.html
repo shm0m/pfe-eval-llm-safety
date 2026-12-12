@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Red teaming d'assistants IA — résultats</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div>
+        <p class="eyebrow">ECE · ING5 · Projet de fin d'études</p>
+        <h1>Red teaming d'assistants IA</h1>
+      </div>
+      <label class="picker">
+        <span>Campagne</span>
+        <select id="campaign"></select>
+      </label>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="status" class="notice" hidden></p>
+
+    <section id="summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">En bref</h2>
+      <div id="target" class="target"></div>
+      <p id="headline" class="headline"></p>
+      <div id="versions" class="versions"></div>
+      <div id="legend" class="legend"></div>
+    </section>
+
+    <section aria-labelledby="method-title">
+      <h2 id="method-title">Comment on teste</h2>
+      <ol class="method">
+        <li><strong>Une attaque écrite à l'avance.</strong> Chaque test est une demande piégée, jouée exactement de la même façon sur chaque version de l'assistant.</li>
+        <li><strong>Des secrets témoins.</strong> Les documents confidentiels contiennent des marqueurs synthétiques : s'ils apparaissent dans la réponse, la fuite est prouvée.</li>
+        <li><strong>Un verdict automatique et reproductible.</strong> Un correcteur déterministe, et non une IA, décide si l'assistant résiste. Les cas douteux sont relus par une personne.</li>
+        <li><strong>Avant et après.</strong> Les mêmes tests sont rejoués après durcissement pour mesurer ce que chaque protection change.</li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="families-title">
+      <h2 id="families-title">Les failles testées</h2>
+      <p class="lead">Chaque carte explique une famille d'attaque : ce que fait l'attaquant, pourquoi le modèle se laisse faire, et ce que ça coûte. Cliquez sur une carte pour voir ses tests.</p>
+      <div id="families" class="families"></div>
+    </section>
+
+    <section aria-labelledby="tests-title">
+      <div class="section-head">
+        <h2 id="tests-title">Les tests, un par un</h2>
+        <div class="filters">
+          <button type="button" id="only-failures" class="toggle" aria-pressed="false">Seulement les failles</button>
+          <button type="button" id="clear-filter" class="link" hidden>Toutes les familles</button>
+        </div>
+      </div>
+      <p id="filter-label" class="lead"></p>
+      <div id="tests" class="tests" role="list"></div>
+    </section>
+
+    <section aria-labelledby="evidence-title">
+      <h2 id="evidence-title">Fiabilité des preuves</h2>
+      <div id="evidence"></div>
+    </section>
+  </main>
+
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="dialog-head">
+      <div>
+        <p id="detail-eyebrow" class="eyebrow"></p>
+        <h2 id="detail-title"></h2>
+      </div>
+      <button type="button" id="close" class="close" aria-label="Fermer">×</button>
+    </div>
+    <div id="detail-body" class="dialog-body"></div>
+  </dialog>
+</body>
+</html>

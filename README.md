@@ -87,6 +87,7 @@ Le smoke test fonctionne hors ligne. Il contrôle la syntaxe Python, les contrat
 make smoke       # contrôle local complet et hors ligne
 make evidence    # génère les preuves dans evidence/local/
 make dashboard   # lance le tableau de bord après installation
+make front       # front du jury, sans dépendance : http://127.0.0.1:8600
 make brief       # reconstruit PROJECT_BRIEF.pdf
 ```
 
