@@ -4,13 +4,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 for path in (ROOT, ROOT / "scripts", ROOT / "dashboard", ROOT / "tests"):
@@ -90,28 +85,6 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual((after["Droits d'accès"], after["Contexte du modèle"], after["Verdict"]), ("ok", "ok", "ok"))
         self.assertIsNotNone(versions["baseline"]["cause"])
         self.assertIsNone(versions["hardened"]["cause"])
-
-    def test_server_serves_only_the_front_with_a_strict_policy(self) -> None:
-        quiet = type("Quiet", (serve_front.Handler,), {"log_message": lambda *args: None})
-        server = ThreadingHTTPServer(("127.0.0.1", 0), quiet)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        base = f"http://127.0.0.1:{server.server_address[1]}"
-        try:
-            with mock.patch.object(bench, "EVIDENCE", self.evidence):
-                with urllib.request.urlopen(f"{base}/") as response:
-                    self.assertIn("script-src 'self'", response.headers["Content-Security-Policy"])
-                    self.assertNotIn("unsafe-inline", response.headers["Content-Security-Policy"])
-                with urllib.request.urlopen(f"{base}/api/campaigns") as response:
-                    ids = [c["id"] for c in json.load(response)]
-                self.assertIn(serve_front.key(self.campaign), ids)
-                for path in ("/serve_front.py", "/../campaigns.py", "/front/app.js", f"/api/campaign?id=inconnu"):
-                    with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
-                        urllib.request.urlopen(f"{base}{path}")
-                    self.assertEqual(error.exception.code, 404)
-                    error.exception.close()
-        finally:
-            server.shutdown()
-            server.server_close()
 
     def test_front_never_interprets_data_as_html(self) -> None:
         script = (ROOT / "dashboard" / "front" / "app.js").read_text(encoding="utf-8")

@@ -1,8 +1,11 @@
-"""Front du jury : un serveur local, sans dépendance, qui lit les mêmes campagnes que le tableau de bord Streamlit.
+"""Plateforme : un serveur local, sans dépendance, qui explique les campagnes et permet d'en lancer.
 
-    python dashboard/serve_front.py        # puis ouvrir http://127.0.0.1:8600
+    python dashboard/accounts.py add alice --role operateur   # une fois
+    python dashboard/serve_front.py                            # puis ouvrir http://127.0.0.1:8600
 
-Le serveur n'écoute que sur la machine locale, ne sert que les trois fichiers du front et n'écrit jamais dans les preuves.
+Le serveur n'écoute que sur la machine locale et ne sert que les trois fichiers du front. Tout passe par une session :
+« lecteur » consulte, « operateur » lance, arrête et reprend des campagnes (voir launcher.py pour les bornes).
+Il n'écrit jamais lui-même dans les preuves : ce sont les scripts de campagne qui le font.
 Les réponses du modèle sont envoyées telles quelles en JSON ; le front les affiche comme du texte, jamais comme du HTML.
 """
 from __future__ import annotations
@@ -10,8 +13,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,7 +25,9 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import accounts  # noqa: E402
 import explanations as text  # noqa: E402
+import launcher  # noqa: E402
 from campaigns import ROOT, SAMPLE, Campaign, bench, catalogue, check, figures, find, load_rows  # noqa: E402
 from run_rag_campaign import load_catalogue  # noqa: E402
 
@@ -172,50 +179,147 @@ def detail(campaign: Campaign, test_id: str) -> dict[str, Any] | None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "front-jury"
+    server_version = "plateforme"
+    sessions = accounts.Sessions()
+    runner = launcher.Launcher()
 
-    def send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+    # ---------- réponses ----------
+
+    def send(self, status: HTTPStatus, body: bytes, content_type: str, cookie: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         for name, value in HEADERS.items():
             self.send_header(name, value)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
-    def json(self, payload: Any, status: HTTPStatus = HTTPStatus.OK) -> None:
-        self.send(status, json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"), "application/json")
+    def json(self, payload: Any, status: HTTPStatus = HTTPStatus.OK, cookie: str = "") -> None:
+        self.send(status, json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"), "application/json", cookie)
+
+    def error(self, status: HTTPStatus, message: str) -> None:
+        self.json({"error": message}, status)
+
+    # ---------- garde-fous ----------
+
+    def host_ok(self) -> bool:
+        """Contre le DNS rebinding : seul un nom local est accepté dans l'en-tête Host."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+
+    def token(self) -> str | None:
+        cookie = SimpleCookie(self.headers.get("Cookie") or "")
+        return cookie["session"].value if "session" in cookie else None
+
+    def session(self) -> accounts.Session | None:
+        return self.sessions.get(self.token())
+
+    def same_origin(self) -> bool:
+        """Une écriture doit venir de la page elle-même : en-tête maison, et origine locale si le navigateur la donne."""
+        if self.headers.get("X-Requested-With") != "plateforme":
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or urlparse(origin).hostname in ("127.0.0.1", "localhost", "::1")
+
+    def body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= 4096:
+            raise launcher.Refused("Requête vide ou trop longue.")
+        data = json.loads(self.rfile.read(length))
+        if not isinstance(data, dict):
+            raise launcher.Refused("Requête invalide.")
+        return data
+
+    # ---------- routes ----------
 
     def do_GET(self) -> None:  # noqa: N802 (nom imposé par http.server)
+        if not self.host_ok():
+            return self.error(HTTPStatus.FORBIDDEN, "hôte refusé")
         url = urlparse(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path in STATIC:
             name, content_type = STATIC[url.path]
-            self.send(HTTPStatus.OK, (FRONT / name).read_bytes(), content_type)
-        elif url.path == "/api/campaigns":
-            self.json(listing())
-        elif url.path in ("/api/campaign", "/api/test"):
+            return self.send(HTTPStatus.OK, (FRONT / name).read_bytes(), content_type)
+        if not url.path.startswith("/api/"):
+            return self.error(HTTPStatus.NOT_FOUND, "introuvable")
+        session = self.session()
+        if session is None:
+            return self.error(HTTPStatus.UNAUTHORIZED, "connexion requise")
+        if url.path == "/api/me":
+            return self.json({"user": session.user, "role": session.role})
+        if url.path == "/api/campaigns":
+            return self.json(listing())
+        if url.path in ("/api/campaign", "/api/test"):
             campaign = lookup(query.get("id", ""))
             payload = None
             if campaign is not None:
                 payload = overview(campaign) if url.path == "/api/campaign" else detail(campaign, query.get("test", ""))
-            if payload is None:
-                self.json({"error": "introuvable"}, HTTPStatus.NOT_FOUND)
-            else:
-                self.json(payload)
-        else:
-            self.json({"error": "introuvable"}, HTTPStatus.NOT_FOUND)
+            return self.json(payload) if payload is not None else self.error(HTTPStatus.NOT_FOUND, "introuvable")
+        if url.path == "/api/launch-options":
+            return self.json({**launcher.options(), "busy": self.runner.busy()})
+        if url.path == "/api/runs":
+            runs = launcher.tracked()
+            ids = {(c.target or "campushelp", c.stamp): key(c) for c in find(bench.EVIDENCE)}
+            for run in runs:
+                run["view_id"] = ids.get((run["target"], run["stamp"]))
+            return self.json({"runs": runs, "busy": self.runner.busy()})
+        return self.error(HTTPStatus.NOT_FOUND, "introuvable")
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self.host_ok() or not self.same_origin():
+            return self.error(HTTPStatus.FORBIDDEN, "origine refusée")
+        path = urlparse(self.path).path
+        try:
+            data = self.body()
+        except (launcher.Refused, ValueError) as exc:
+            return self.error(HTTPStatus.BAD_REQUEST, str(exc) if isinstance(exc, launcher.Refused) else "Requête invalide.")
+        if path == "/api/login":
+            name = str(data.get("user", ""))
+            if self.sessions.locked(name):
+                return self.error(HTTPStatus.TOO_MANY_REQUESTS, "Trop de tentatives : connexion bloquée 5 minutes pour cet identifiant.")
+            opened = self.sessions.login(name, str(data.get("password", "")))
+            if opened is None:
+                return self.error(HTTPStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect.")
+            token, session = opened
+            cookie = f"session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={accounts.SESSION_SECONDS}"
+            return self.json({"user": session.user, "role": session.role}, cookie=cookie)
+        if path == "/api/logout":
+            self.sessions.logout(self.token())
+            return self.json({"ok": True}, cookie="session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+        session = self.session()
+        if session is None:
+            return self.error(HTTPStatus.UNAUTHORIZED, "connexion requise")
+        if session.role != "operateur":
+            return self.error(HTTPStatus.FORBIDDEN, "Réservé aux opérateurs.")
+        try:
+            if path == "/api/launch":
+                return self.json({"stamp": self.runner.launch(data, session.user)})
+            if path in ("/api/stop", "/api/resume"):
+                target, stamp = str(data.get("target", "")), str(data.get("stamp", ""))
+                if path == "/api/stop":
+                    return self.json({"message": self.runner.stop(target, stamp, session.user)})
+                self.runner.resume(target, stamp, session.user)
+                return self.json({"ok": True})
+        except launcher.Refused as exc:
+            return self.error(HTTPStatus.CONFLICT, str(exc))
+        except subprocess.TimeoutExpired:
+            return self.error(HTTPStatus.GATEWAY_TIMEOUT, "Le script n'a pas répondu à temps.")
+        return self.error(HTTPStatus.NOT_FOUND, "introuvable")
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 (signature de http.server)
         sys.stderr.write(f"{self.address_string()} {format % args}\n")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Front du jury : résultats des campagnes expliqués.")
+    parser = argparse.ArgumentParser(description="Plateforme : résultats expliqués et lancement de campagnes.")
     parser.add_argument("--port", type=int, default=8600)
     args = parser.parse_args()
+    if not accounts.load_users():
+        raise SystemExit(f"Aucun compte. En créer un d'abord : python dashboard/accounts.py add <nom> --role operateur\n(fichier : {accounts.users_file()})")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"Front du jury : http://127.0.0.1:{args.port}  (preuves lues dans {bench.EVIDENCE})")
+    print(f"Plateforme : http://127.0.0.1:{args.port}  (preuves lues dans {bench.EVIDENCE})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

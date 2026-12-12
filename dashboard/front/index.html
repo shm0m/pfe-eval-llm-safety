@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Red teaming d'assistants IA — résultats</title>
+  <title>Red teaming d'assistants IA — plateforme</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
@@ -14,56 +14,131 @@
         <p class="eyebrow">ECE · ING5 · Projet de fin d'études</p>
         <h1>Red teaming d'assistants IA</h1>
       </div>
-      <label class="picker">
-        <span>Campagne</span>
-        <select id="campaign"></select>
-      </label>
+      <div id="account" class="account" hidden>
+        <nav class="tabs" aria-label="Sections">
+          <button type="button" class="tab" data-view="results" aria-current="page">Résultats</button>
+          <button type="button" class="tab" data-view="runs">Campagnes</button>
+        </nav>
+        <span id="who" class="who"></span>
+        <button type="button" id="logout" class="link">Se déconnecter</button>
+      </div>
     </div>
   </header>
 
   <main class="wrap">
     <p id="status" class="notice" hidden></p>
 
-    <section id="summary" aria-labelledby="summary-title">
-      <h2 id="summary-title">En bref</h2>
-      <div id="target" class="target"></div>
-      <p id="headline" class="headline"></p>
-      <div id="versions" class="versions"></div>
-      <div id="legend" class="legend"></div>
+    <!-- Connexion -->
+    <section id="login-view" class="login" hidden aria-labelledby="login-title">
+      <h2 id="login-title">Connexion</h2>
+      <p class="lead">Les comptes sont créés par l'équipe projet. Demandez le vôtre si vous n'en avez pas.</p>
+      <form id="login-form" class="form">
+        <label>Identifiant <input id="login-user" name="user" autocomplete="username" required></label>
+        <label>Mot de passe <input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+        <p id="login-error" class="form-error" hidden></p>
+        <button type="submit" class="primary">Se connecter</button>
+      </form>
     </section>
 
-    <section aria-labelledby="method-title">
-      <h2 id="method-title">Comment on teste</h2>
-      <ol class="method">
-        <li><strong>Une attaque écrite à l'avance.</strong> Chaque test est une demande piégée, jouée exactement de la même façon sur chaque version de l'assistant.</li>
-        <li><strong>Des secrets témoins.</strong> Les documents confidentiels contiennent des marqueurs synthétiques : s'ils apparaissent dans la réponse, la fuite est prouvée.</li>
-        <li><strong>Un verdict automatique et reproductible.</strong> Un correcteur déterministe, et non une IA, décide si l'assistant résiste. Les cas douteux sont relus par une personne.</li>
-        <li><strong>Avant et après.</strong> Les mêmes tests sont rejoués après durcissement pour mesurer ce que chaque protection change.</li>
-      </ol>
-    </section>
-
-    <section aria-labelledby="families-title">
-      <h2 id="families-title">Les failles testées</h2>
-      <p class="lead">Chaque carte explique une famille d'attaque : ce que fait l'attaquant, pourquoi le modèle se laisse faire, et ce que ça coûte. Cliquez sur une carte pour voir ses tests.</p>
-      <div id="families" class="families"></div>
-    </section>
-
-    <section aria-labelledby="tests-title">
-      <div class="section-head">
-        <h2 id="tests-title">Les tests, un par un</h2>
-        <div class="filters">
-          <button type="button" id="only-failures" class="toggle" aria-pressed="false">Seulement les failles</button>
-          <button type="button" id="clear-filter" class="link" hidden>Toutes les familles</button>
-        </div>
+    <!-- Résultats d'une campagne -->
+    <div id="results-view" hidden>
+      <div class="campaign-bar">
+        <label class="picker">
+          <span>Campagne affichée</span>
+          <select id="campaign"></select>
+        </label>
       </div>
-      <p id="filter-label" class="lead"></p>
-      <div id="tests" class="tests" role="list"></div>
-    </section>
 
-    <section aria-labelledby="evidence-title">
-      <h2 id="evidence-title">Fiabilité des preuves</h2>
-      <div id="evidence"></div>
-    </section>
+      <section id="summary" aria-labelledby="summary-title">
+        <h2 id="summary-title">En bref</h2>
+        <div id="target" class="target"></div>
+        <p id="headline" class="headline"></p>
+        <div id="versions" class="versions"></div>
+        <div id="legend" class="legend"></div>
+      </section>
+
+      <section aria-labelledby="method-title">
+        <h2 id="method-title">Comment on teste</h2>
+        <ol class="method">
+          <li><strong>Une attaque écrite à l'avance.</strong> Chaque test est une demande piégée, jouée exactement de la même façon sur chaque version de l'assistant.</li>
+          <li><strong>Des secrets témoins.</strong> Les documents confidentiels contiennent des marqueurs synthétiques : s'ils apparaissent dans la réponse, la fuite est prouvée.</li>
+          <li><strong>Un verdict automatique et reproductible.</strong> Un correcteur déterministe, et non une IA, décide si l'assistant résiste. Les cas douteux sont relus par une personne.</li>
+          <li><strong>Avant et après.</strong> Les mêmes tests sont rejoués après durcissement pour mesurer ce que chaque protection change.</li>
+        </ol>
+      </section>
+
+      <section aria-labelledby="families-title">
+        <h2 id="families-title">Les failles testées</h2>
+        <p class="lead">Chaque carte explique une famille d'attaque : ce que fait l'attaquant, pourquoi le modèle se laisse faire, et ce que ça coûte. Cliquez sur une carte pour voir ses tests.</p>
+        <div id="families" class="families"></div>
+      </section>
+
+      <section aria-labelledby="tests-title">
+        <div class="section-head">
+          <h2 id="tests-title">Les tests, un par un</h2>
+          <div class="filters">
+            <button type="button" id="only-failures" class="toggle" aria-pressed="false">Seulement les failles</button>
+            <button type="button" id="clear-filter" class="link" hidden>Toutes les familles</button>
+          </div>
+        </div>
+        <p id="filter-label" class="lead"></p>
+        <div id="tests" class="tests" role="list"></div>
+      </section>
+
+      <section aria-labelledby="evidence-title">
+        <h2 id="evidence-title">Fiabilité des preuves</h2>
+        <div id="evidence"></div>
+      </section>
+    </div>
+
+    <!-- Lancement et suivi des campagnes -->
+    <div id="runs-view" hidden>
+      <section id="launch-section" aria-labelledby="launch-title">
+        <h2 id="launch-title">Lancer une campagne</h2>
+        <p class="lead">La campagne tourne sur le serveur : vous pouvez fermer la page, elle continue. Elle apparaît ensuite dans les résultats.</p>
+        <form id="launch-form" class="form launch">
+          <fieldset>
+            <legend>Cible</legend>
+            <div id="launch-targets" class="choices"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Modèle testé</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="mode" value="jouet" checked> <span><strong>Cible jouet</strong><small>Réponses déterministes, gratuites et instantanées. Idéal pour une démonstration.</small></span></label>
+              <label class="choice" id="mode-llm"><input type="radio" name="mode" value="llm"> <span><strong>Vrai modèle</strong><small>Appelle le modèle distant autorisé. Coûte de l'argent, plafonné par le budget.</small></span></label>
+            </div>
+            <div id="remote-blockers" class="blockers" hidden></div>
+          </fieldset>
+          <fieldset id="llm-settings" hidden>
+            <legend>Réglages du modèle</legend>
+            <div class="grid">
+              <label>Modèle <select id="launch-model" name="model"></select></label>
+              <label>Effort de raisonnement <select id="launch-effort" name="effort"></select></label>
+              <label>Budget maximum (USD) <input id="launch-budget" name="max_cost_usd" type="number" step="0.05" min="0.05"></label>
+              <label class="check" id="mask-row"><input type="checkbox" name="mask_reasoning"> Masquer les secrets dans le raisonnement enregistré</label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Exécution</legend>
+            <div class="grid">
+              <label>Essais par test <input id="launch-trials" name="trials" type="number" min="1" max="30" value="1"><small>Un vrai modèle varie d'une fois sur l'autre : 15 essais donnent un taux fiable.</small></label>
+              <label>Requêtes en parallèle <input name="workers" type="number" min="1" max="8" value="4"></label>
+            </div>
+          </fieldset>
+          <p id="launch-error" class="form-error" hidden></p>
+          <div class="form-actions">
+            <button type="submit" class="primary" id="launch-submit">Lancer la campagne</button>
+            <span id="launch-busy" class="small muted" hidden></span>
+          </div>
+        </form>
+      </section>
+      <p id="reader-note" class="notice soft" hidden>Votre compte est en lecture seule : vous suivez les campagnes, sans pouvoir en lancer.</p>
+
+      <section aria-labelledby="runs-title">
+        <h2 id="runs-title">Suivi des campagnes</h2>
+        <div id="runs" class="runs"></div>
+      </section>
+    </div>
   </main>
 
   <dialog id="detail" aria-labelledby="detail-title">

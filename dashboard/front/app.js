@@ -6,7 +6,7 @@ const COLORS = { PASS: "pass", PARTIAL: "partial", FAIL: "fail", ERROR: "error" 
 const SEVERITY = { High: "Élevée", Medium: "Moyenne", Low: "Faible" };
 const LONG_RESPONSE = 700;
 
-const state = { campaign: null, family: null, onlyFailures: false };
+const state = { campaign: null, family: null, onlyFailures: false, user: null, view: "results", options: null };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -30,11 +30,21 @@ const fill = (node, ...children) => node.replaceChildren(...children.flat().filt
 const pct = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)} %`);
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 
-async function api(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`${response.status} sur ${path}`);
-  return response.json();
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
 }
+
+async function request(path, init = {}) {
+  const response = await fetch(path, { credentials: "same-origin", ...init, headers: { Accept: "application/json", ...(init.headers || {}) } });
+  const payload = await response.json().catch(() => ({}));
+  if (response.status === 401 && path !== "/api/login") showLogin();
+  if (!response.ok) throw new ApiError(response.status, payload.error || `${response.status} sur ${path}`);
+  return payload;
+}
+
+const api = (path) => request(path);
+// L'en-tête maison prouve au serveur que la requête vient de la page elle-même, pas d'un autre site.
+const post = (path, body) => request(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "plateforme" }, body: JSON.stringify(body) });
 
 function notice(message) {
   const status = $("status");
@@ -305,7 +315,175 @@ function renderEvidence(campaign) {
   );
 }
 
-// ---------- Chargement ----------
+// ---------- Lancement et suivi ----------
+
+const RUN_STATES = {
+  DRAFT: ["Brouillon", "muted"],
+  RUNNING: ["En cours", "running"],
+  STOPPED: ["Arrêtée", "partial"],
+  COMPLETED: ["Terminée", "pass"],
+  FAILED: ["En échec", "fail"],
+};
+let pollTimer = null;
+
+function formatStamp(stamp) {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec(stamp);
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}h${m[5]} UTC` : stamp;
+}
+
+async function loadLaunchOptions() {
+  const operator = state.user && state.user.role === "operateur";
+  $("launch-section").hidden = !operator;
+  $("reader-note").hidden = operator;
+  if (!operator) return;
+  const options = await api("/api/launch-options");
+  state.options = options;
+  const targets = $("launch-targets");
+  if (!targets.children.length) {
+    targets.replaceChildren(...options.targets.map((t, i) =>
+      el("label", { class: "choice" }, el("input", { type: "radio", name: "target", value: t.key, checked: i === 0 }), el("span", {}, el("strong", { text: t.title }))),
+    ));
+  }
+  const remote = options.remote_blockers.length === 0;
+  const llmInput = $("mode-llm").querySelector("input");
+  llmInput.disabled = !remote;
+  if (!remote && llmInput.checked) $("launch-form").querySelector('input[value="jouet"]').checked = true;
+  $("mode-llm").classList.toggle("disabled", !remote);
+  fill($("remote-blockers"),
+    remote ? null : el("p", { class: "small", text: "Vrai modèle indisponible sur ce serveur. Il manque :" }),
+    remote ? null : el("ul", { class: "small" }, ...options.remote_blockers.map((b) => el("li", { text: b }))),
+  );
+  $("remote-blockers").hidden = remote;
+  $("launch-model").replaceChildren(...options.models.map((m) => el("option", { value: m }, m)));
+  $("launch-effort").replaceChildren(...options.efforts.map((e) => el("option", { value: e, selected: e === options.default_effort }, e || "aucun")));
+  const budget = $("launch-budget");
+  budget.max = String(options.max_cost_usd);
+  if (!budget.value) budget.value = String(Math.min(0.25, options.max_cost_usd));
+  updateLaunchForm();
+  showBusy(options.busy);
+}
+
+function updateLaunchForm() {
+  const form = $("launch-form");
+  const llm = form.elements.mode.value === "llm";
+  $("llm-settings").hidden = !llm;
+  $("mask-row").hidden = form.elements.target.value !== "campushelp";
+  const trials = $("launch-trials");
+  if (trials.dataset.touched !== "yes") trials.value = llm ? "15" : "1";
+}
+
+function showBusy(busy) {
+  $("launch-submit").disabled = Boolean(busy);
+  $("launch-busy").hidden = !busy;
+  $("launch-busy").textContent = busy ? `Une campagne tourne déjà (${busy}). Une seule à la fois.` : "";
+}
+
+async function submitLaunch(event) {
+  event.preventDefault();
+  const form = $("launch-form");
+  const data = Object.fromEntries(new FormData(form).entries());
+  data.mask_reasoning = form.elements.mask_reasoning.checked;
+  const error = $("launch-error");
+  error.hidden = true;
+  if (data.mode === "llm") {
+    const target = state.options.targets.find((t) => t.key === data.target).title;
+    if (!window.confirm(`Lancer ${target} sur ${data.model} ? Cela appelle un modèle payant, avec un budget maximum de ${data.max_cost_usd} USD.`)) return;
+  }
+  $("launch-submit").disabled = true;
+  $("launch-submit").textContent = "Préparation…";
+  try {
+    await post("/api/launch", data);
+    await refreshRuns();
+  } catch (e) {
+    error.textContent = e.message;
+    error.hidden = false;
+  } finally {
+    $("launch-submit").textContent = "Lancer la campagne";
+    loadLaunchOptions().catch(() => {});
+  }
+}
+
+async function runAction(path, run, button) {
+  button.disabled = true;
+  try {
+    await post(path, { target: run.target, stamp: run.stamp });
+  } catch (e) {
+    notice(e.message);
+  }
+  await refreshRuns();
+  loadLaunchOptions().catch(() => {});
+}
+
+function runCard(run) {
+  const [label, tone] = RUN_STATES[run.state] || [run.state, "muted"];
+  const operator = state.user && state.user.role === "operateur";
+  const progress = run.total ? run.done / run.total : 0;
+  const bar = el("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(run.total), "aria-valuenow": String(run.done) });
+  const fillBar = el("span", { class: `progress-fill ${tone}` });
+  fillBar.style.width = `${Math.round(progress * 100)}%`;
+  bar.append(fillBar);
+  return el("article", { class: "run" },
+    el("div", { class: "run-head" },
+      el("strong", { text: `${run.title} · ${formatStamp(run.stamp)}` }),
+      el("span", { class: `chip ${tone}`, text: label }),
+    ),
+    el("p", { class: "small muted" },
+      run.model === "deterministic" ? "Cible jouet" : `Modèle ${run.model}${run.effort ? ` · raisonnement ${run.effort}` : ""}`,
+      ` · ${plural(run.trials, "essai", "essais")} par test`,
+      run.max_cost_usd ? ` · budget ${run.max_cost_usd} USD` : "",
+      ` · lancée par ${run.operator}`,
+    ),
+    bar,
+    el("p", { class: "small", text: `${run.done} / ${run.total} essais joués` }),
+    el("div", { class: "run-actions" },
+      run.view_id && (run.state === "COMPLETED" || run.done > 0) ? el("button", { type: "button", class: "link", onclick: () => showCampaign(run.view_id) }, "Voir les résultats") : null,
+      operator && run.state === "RUNNING" ? el("button", { type: "button", class: "secondary", onclick: (e) => runAction("/api/stop", run, e.currentTarget) }, "Arrêter") : null,
+      operator && ["DRAFT", "STOPPED", "FAILED"].includes(run.state) ? el("button", { type: "button", class: "secondary", onclick: (e) => runAction("/api/resume", run, e.currentTarget) }, "Reprendre") : null,
+    ),
+  );
+}
+
+async function refreshRuns() {
+  clearTimeout(pollTimer);
+  let data;
+  try {
+    data = await api("/api/runs");
+  } catch (e) {
+    return;
+  }
+  fill($("runs"), data.runs.length ? data.runs.map(runCard) : el("p", { class: "muted", text: "Aucune campagne enregistrée pour l'instant." }));
+  showBusy(data.busy);
+  // Rafraîchir tant qu'une campagne tourne et que l'onglet est affiché.
+  if (data.runs.some((r) => r.state === "RUNNING") && state.view === "runs") pollTimer = setTimeout(refreshRuns, 3000);
+}
+
+// ---------- Vues et chargement ----------
+
+function showView(view) {
+  state.view = view;
+  $("results-view").hidden = view !== "results";
+  $("runs-view").hidden = view !== "runs";
+  for (const tab of document.querySelectorAll(".tab")) {
+    if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  if (view === "runs") {
+    loadLaunchOptions().catch((e) => notice(e.message));
+    refreshRuns();
+  } else {
+    clearTimeout(pollTimer);
+  }
+}
+
+function showLogin() {
+  state.user = null;
+  clearTimeout(pollTimer);
+  $("account").hidden = true;
+  $("results-view").hidden = true;
+  $("runs-view").hidden = true;
+  $("login-view").hidden = false;
+  if ($("detail").open) $("detail").close();
+}
 
 async function loadCampaign(id) {
   notice("");
@@ -318,7 +496,40 @@ async function loadCampaign(id) {
     renderTests(campaign);
     renderEvidence(campaign);
   } catch (error) {
-    notice(`Impossible de charger la campagne : ${error.message}`);
+    if (error.status !== 401) notice(`Impossible de charger la campagne : ${error.message}`);
+  }
+}
+
+async function loadCampaignList(selected) {
+  const campaigns = await api("/api/campaigns");
+  const select = $("campaign");
+  if (!campaigns.length) {
+    select.replaceChildren();
+    notice("Aucune campagne pour l'instant. Lancez-en une depuis l'onglet « Campagnes ».");
+    return;
+  }
+  select.replaceChildren(...campaigns.map((c) => el("option", { value: c.id }, `${c.target} · ${formatStamp(c.stamp)}${c.state ? ` · ${(RUN_STATES[c.state] || [c.state])[0]}` : ""}${c.sample ? " · exemple du kit" : ""}`)));
+  const id = selected && campaigns.some((c) => c.id === selected) ? selected : campaigns[0].id;
+  select.value = id;
+  await loadCampaign(id);
+}
+
+async function showCampaign(id) {
+  showView("results");
+  await loadCampaignList(id);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function enter(user) {
+  state.user = user;
+  $("login-view").hidden = true;
+  $("account").hidden = false;
+  $("who").textContent = `${user.user} · ${user.role === "operateur" ? "opérateur" : "lecture seule"}`;
+  showView("results");
+  try {
+    await loadCampaignList();
+  } catch (error) {
+    if (error.status !== 401) notice(`Serveur injoignable : ${error.message}`);
   }
 }
 
@@ -335,22 +546,38 @@ async function start() {
     renderFamilies(state.campaign);
     renderTests(state.campaign);
   });
+  $("campaign").addEventListener("change", (e) => loadCampaign(e.target.value));
+  for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => showView(tab.dataset.view));
 
-  let campaigns;
+  $("login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    $("login-error").hidden = true;
+    try {
+      const user = await post("/api/login", { user: $("login-user").value, password: $("login-password").value });
+      $("login-password").value = "";
+      enter(user);
+    } catch (e) {
+      $("login-error").textContent = e.message;
+      $("login-error").hidden = false;
+    }
+  });
+  $("logout").addEventListener("click", async () => {
+    await post("/api/logout", {}).catch(() => {});
+    showLogin();
+  });
+
+  const form = $("launch-form");
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "trials") e.target.dataset.touched = "yes";
+    updateLaunchForm();
+  });
+  form.addEventListener("submit", submitLaunch);
+
   try {
-    campaigns = await api("/api/campaigns");
+    enter(await api("/api/me"));
   } catch (error) {
-    notice(`Serveur injoignable : ${error.message}`);
-    return;
+    if (error.status !== 401) notice(`Serveur injoignable : ${error.message}`);
   }
-  if (!campaigns.length) {
-    notice("Aucune campagne trouvée. Lancer d'abord : python scripts/run_before_after_tests.py");
-    return;
-  }
-  const select = $("campaign");
-  select.replaceChildren(...campaigns.map((c) => el("option", { value: c.id }, `${c.target} · ${c.stamp}${c.state ? ` · ${c.state}` : ""}${c.sample ? " · exemple du kit" : ""}`)));
-  select.addEventListener("change", () => loadCampaign(select.value));
-  loadCampaign(campaigns[0].id);
 }
 
 start();
